@@ -49,6 +49,7 @@ pub async fn run_server(addr: SocketAddr, state: Arc<AppState>) -> Result<()> {
         .route("/api/events", get(api_events))
         .route("/api/snapshots", get(api_snapshots))
         .route("/api/manifest", get(api_manifest))
+        .route("/api/profiles", get(api_profiles))
         .route("/api/apply", post(api_apply))
         .route("/api/rollback", post(api_rollback))
         .route("/api/profile", post(api_profile))
@@ -120,6 +121,27 @@ async fn api_snapshots(State(st): State<Arc<AppState>>) -> Response {
 async fn api_manifest(State(st): State<Arc<AppState>>) -> Response {
     let m = st.manifest.lock().unwrap().clone();
     Json(m).into_response()
+}
+
+async fn api_profiles(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    let list: Vec<serde_json::Value> = m
+        .profiles
+        .iter()
+        .map(|(name, spec)| {
+            let res = m.resolved(Some(name));
+            serde_json::json!({
+                "name": name,
+                "active": name == &m.active_profile,
+                "description": spec.description,
+                "extends": spec.extends,
+                "inherit_global_mcp": spec.inherit_global_mcp,
+                "resolved_mcp_count": res.mcp_servers.len(),
+                "resolved_rules_count": res.rules.len(),
+            })
+        })
+        .collect();
+    Json(list).into_response()
 }
 
 async fn api_apply(State(st): State<Arc<AppState>>) -> Response {

@@ -172,18 +172,56 @@ impl Default for SkillsSpec {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProfileSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+    #[serde(default = "default_true")]
+    pub inherit_global_mcp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_add: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_remove: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules_add: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules_remove: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills_enabled: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills_disabled: Option<Vec<String>>,
+}
+
+impl Default for ProfileSpec {
+    fn default() -> Self {
+        Self {
+            description: None,
+            extends: None,
+            inherit_global_mcp: true,
+            mcp_servers: None,
+            mcp_add: Vec::new(),
+            mcp_remove: Vec::new(),
+            rules: None,
+            rules_add: Vec::new(),
+            rules_remove: Vec::new(),
+            skills_enabled: None,
+            skills_disabled: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorkspaceRule {
+    pub path_prefix: String,
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_remote_contains: Option<String>,
 }
 
 fn default_max_startup_tokens() -> usize {
@@ -246,6 +284,8 @@ pub struct EnvManifest {
     pub skills: SkillsSpec,
     #[serde(default)]
     pub profiles: BTreeMap<String, ProfileSpec>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspaces: BTreeMap<String, WorkspaceRule>,
 }
 
 fn default_version() -> u32 {
@@ -262,10 +302,7 @@ impl Default for EnvManifest {
             "default".into(),
             ProfileSpec {
                 description: Some("Full development environment".into()),
-                mcp_servers: None,
-                rules: None,
-                skills_enabled: None,
-                skills_disabled: None,
+                ..Default::default()
             },
         );
         Self {
@@ -280,6 +317,7 @@ impl Default for EnvManifest {
             hooks: BTreeMap::new(),
             skills: SkillsSpec::default(),
             profiles,
+            workspaces: BTreeMap::new(),
         }
     }
 }
@@ -390,27 +428,119 @@ impl EnvManifest {
         Ok(())
     }
 
-    /// Returns a filtered view of this manifest for the active (or specified) profile.
+    /// Returns a cycle-safe resolved view of this manifest for the active (or specified) profile,
+    /// supporting multi-level `extends`, `inherit_global_mcp = false`, and additive/subtractive deltas (I4-01..I4-03).
     pub fn resolved(&self, profile_override: Option<&str>) -> Self {
         let prof_name = profile_override.unwrap_or(&self.active_profile);
-        let Some(prof) = self.profiles.get(prof_name) else {
+        if !self.profiles.contains_key(prof_name) {
             return self.clone();
-        };
+        }
+        // Build inheritance chain from root ancestor -> leaf (cycle-safe)
+        let mut chain = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cur = Some(prof_name.to_string());
+        while let Some(name) = cur {
+            if !seen.insert(name.clone()) {
+                break;
+            }
+            if let Some(spec) = self.profiles.get(&name) {
+                chain.push((name, spec));
+                cur = spec.extends.clone();
+            } else {
+                break;
+            }
+        }
+        chain.reverse();
+
+        let all_mcps: std::collections::BTreeSet<String> =
+            self.mcp_servers.keys().cloned().collect();
+        let all_rules: std::collections::BTreeSet<String> = self.rules.keys().cloned().collect();
+
+        let mut active_mcps = all_mcps.clone();
+        let mut active_rules = all_rules.clone();
         let mut out = self.clone();
         out.active_profile = prof_name.to_string();
-        if let Some(allowed_mcp) = &prof.mcp_servers {
-            out.mcp_servers.retain(|k, _| allowed_mcp.contains(k));
+
+        for (_name, prof) in chain {
+            if !prof.inherit_global_mcp {
+                active_mcps.clear();
+            }
+            if let Some(list) = &prof.mcp_servers {
+                active_mcps = list.iter().cloned().collect();
+            }
+            for add in &prof.mcp_add {
+                if all_mcps.contains(add) {
+                    active_mcps.insert(add.clone());
+                }
+            }
+            for rem in &prof.mcp_remove {
+                active_mcps.remove(rem);
+            }
+            if let Some(list) = &prof.rules {
+                active_rules = list.iter().cloned().collect();
+            }
+            for add in &prof.rules_add {
+                if all_rules.contains(add) {
+                    active_rules.insert(add.clone());
+                }
+            }
+            for rem in &prof.rules_remove {
+                active_rules.remove(rem);
+            }
+            if let Some(se) = &prof.skills_enabled {
+                out.skills.enabled = se.clone();
+            }
+            if let Some(sd) = &prof.skills_disabled {
+                out.skills.disabled = sd.clone();
+            }
         }
-        if let Some(allowed_rules) = &prof.rules {
-            out.rules.retain(|k, _| allowed_rules.contains(k));
-        }
-        if let Some(se) = &prof.skills_enabled {
-            out.skills.enabled = se.clone();
-        }
-        if let Some(sd) = &prof.skills_disabled {
-            out.skills.disabled = sd.clone();
-        }
+
+        out.mcp_servers.retain(|k, _| active_mcps.contains(k));
+        out.rules.retain(|k, _| active_rules.contains(k));
         out
+    }
+
+    /// Longest-prefix deterministic workspace matcher (I4-04, I4-05).
+    pub fn resolve_profile_for_dir(&self, home: &Path, dir: &Path, git_remote: Option<&str>) -> String {
+        let dir_str = dir.to_string_lossy();
+        let mut best: Option<(usize, String)> = None;
+        for rule in self.workspaces.values() {
+            let expanded = if let Some(rest) = rule.path_prefix.strip_prefix("~/") {
+                home.join(rest).to_string_lossy().to_string()
+            } else {
+                rule.path_prefix.clone()
+            };
+            let path_match = dir_str.starts_with(&expanded);
+            let remote_match = match (&rule.git_remote_contains, git_remote) {
+                (Some(needle), Some(rem)) => rem.contains(needle.as_str()),
+                (Some(_), None) => false,
+                (None, _) => true,
+            };
+            if path_match && remote_match {
+                let score = expanded.len() + if rule.git_remote_contains.is_some() { 1000 } else { 0 };
+                if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                    best = Some((score, rule.profile.clone()));
+                }
+            }
+        }
+        best.map(|(_, p)| p)
+            .unwrap_or_else(|| self.active_profile.clone())
+    }
+
+    /// Compare two profiles and return (added_mcps, removed_mcps, added_rules, removed_rules) (I4-15).
+    pub fn profile_diff(&self, a: &str, b: &str) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+        let ma = self.resolved(Some(a));
+        let mb = self.resolved(Some(b));
+        let ka: std::collections::BTreeSet<_> = ma.mcp_servers.keys().cloned().collect();
+        let kb: std::collections::BTreeSet<_> = mb.mcp_servers.keys().cloned().collect();
+        let ra: std::collections::BTreeSet<_> = ma.rules.keys().cloned().collect();
+        let rb: std::collections::BTreeSet<_> = mb.rules.keys().cloned().collect();
+        (
+            kb.difference(&ka).cloned().collect(),
+            ka.difference(&kb).cloned().collect(),
+            rb.difference(&ra).cloned().collect(),
+            ra.difference(&rb).cloned().collect(),
+        )
     }
 
     /// Strict pre-flight validation of manifest schema, secrets, hooks JSON, and env refs (I1-12).
@@ -498,6 +628,34 @@ impl EnvManifest {
                     path: format!("hooks.{}.raw_json", name),
                     message: "Hook raw_json is not valid JSON".into(),
                 });
+            }
+        }
+        // I4-19: Validate profile inheritance cycles and dangling extends references
+        for (pname, pspec) in &self.profiles {
+            if let Some(parent) = &pspec.extends {
+                if !self.profiles.contains_key(parent) {
+                    issues.push(ValidationIssue {
+                        is_error: true,
+                        code: "dangling_profile_extends".into(),
+                        path: format!("profiles.{}.extends", pname),
+                        message: format!("Profile `{}` extends unknown profile `{}`", pname, parent),
+                    });
+                } else {
+                    let mut seen = std::collections::BTreeSet::new();
+                    let mut cur = Some(pname.clone());
+                    while let Some(c) = cur {
+                        if !seen.insert(c.clone()) {
+                            issues.push(ValidationIssue {
+                                is_error: true,
+                                code: "cyclic_profile_extends".into(),
+                                path: format!("profiles.{}.extends", pname),
+                                message: format!("Cyclic profile inheritance detected involving `{}`", pname),
+                            });
+                            break;
+                        }
+                        cur = self.profiles.get(&c).and_then(|p| p.extends.clone());
+                    }
+                }
             }
         }
         let errors = issues.iter().filter(|i| i.is_error).count();

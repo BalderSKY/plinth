@@ -5,8 +5,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use substrate_adapters::{
-    compile_targets, evaluate_hook_stdin, generate_pretooluse_snippet, import_local_manifest,
-    inspect_magpie, lint_hooks, run_audit, scan_skills, ProjectionEngine,
+    compile_targets, evaluate_hook_stdin, export_claude_mcp_json, generate_pretooluse_snippet,
+    import_local_manifest, inspect_magpie, lint_hooks, project_workspace_files, run_audit,
+    scan_skills, ProjectionEngine,
 };
 use substrate_core::{EnvManifest, ResourceClass};
 use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
@@ -87,11 +88,30 @@ enum Commands {
         #[arg(value_parser = ["audit", "generate-guard"])]
         action: String,
     },
+    /// Manage environment profiles (list, use, resolve, diff, export-mcp)
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
+    /// Project workspace-scoped .mcp.json, AGENTS.md, and CLAUDE.md
+    Workspace {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Execute a command inside an unprivileged RO bind-mount sandbox (unshare -r -m)
     Exec {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         cmd: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ProfileAction {
+    List,
+    Use { name: String },
+    Resolve { dir: Option<PathBuf> },
+    Diff { a: String, b: String },
+    ExportMcp { name: Option<String> },
 }
 
 fn resolve_home(cli: &Cli) -> Result<PathBuf> {
@@ -440,6 +460,65 @@ async fn main() -> Result<()> {
                         println!("  [{:?}] ({}) {}: {}", f.severity, f.category, f.harness, f.message);
                     }
                 }
+            }
+        }
+        Commands::Profile { action } => {
+            let mut manifest = EnvManifest::load(&manifest_path)?;
+            match action {
+                ProfileAction::List => {
+                    for (name, spec) in &manifest.profiles {
+                        let res = manifest.resolved(Some(name));
+                        let mark = if name == &manifest.active_profile { "*" } else { " " };
+                        println!(
+                            "{} {:16} mcps={:2} rules={:2} extends={}",
+                            mark,
+                            name,
+                            res.mcp_servers.len(),
+                            res.rules.len(),
+                            spec.extends.as_deref().unwrap_or("-")
+                        );
+                    }
+                }
+                ProfileAction::Use { name } => {
+                    if !manifest.profiles.contains_key(&name) {
+                        anyhow::bail!("unknown profile `{}`", name);
+                    }
+                    manifest.active_profile = name.clone();
+                    manifest.save(&manifest_path)?;
+                    let engine = ProjectionEngine::new(home, &data_dir)?;
+                    let r = engine.apply(&manifest, "profile_use")?;
+                    println!("Switched to profile `{}` ({} updated)", name, r.applied_count);
+                }
+                ProfileAction::Resolve { dir } => {
+                    let target = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| home.clone()));
+                    let matched = manifest.resolve_profile_for_dir(&home, &target, None);
+                    println!("{}", matched);
+                }
+                ProfileAction::Diff { a, b } => {
+                    let (am, rm, ar, rr) = manifest.profile_diff(&a, &b);
+                    println!("Profile diff {} -> {}:", a, b);
+                    println!("  MCP   +{:?} -{:?}", am, rm);
+                    println!("  Rules +{:?} -{:?}", ar, rr);
+                }
+                ProfileAction::ExportMcp { name } => {
+                    let val = export_claude_mcp_json(&manifest, name.as_deref());
+                    println!("{}", serde_json::to_string_pretty(&val)?);
+                }
+            }
+        }
+        Commands::Workspace { dir } => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let target = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| home.clone()));
+            let rep = project_workspace_files(&home, &target, &manifest)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Projected {} workspace file(s) in {} (worktree={})",
+                    rep.written_files.len(),
+                    rep.workspace_dir.display(),
+                    rep.is_worktree
+                );
             }
         }
         Commands::Exec { cmd } => {

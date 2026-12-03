@@ -91,10 +91,9 @@ fn iter02_duplicates_jaccard_overlap_and_profile_skill_filtering() {
         "lean".into(),
         ProfileSpec {
             description: Some("Lean profile".into()),
-            mcp_servers: None,
-            rules: None,
             skills_enabled: Some(vec!["test-writer-*".into()]),
             skills_disabled: Some(vec!["test-writer-b".into()]),
+            ..Default::default()
         },
     );
 
