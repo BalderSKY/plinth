@@ -44,6 +44,8 @@ enum Commands {
     },
     /// Dry-run diff of desired environment vs live filesystem
     Plan,
+    /// Validate env.toml schema, secrets, hooks JSON, and cross-client variable safety
+    Validate,
     /// Transactionally snapshot & apply manifest to all configured harnesses
     Apply,
     /// Show live harness × managed environment status matrix
@@ -150,15 +152,47 @@ async fn main() -> Result<()> {
                     report.profile, report.changes_needed
                 );
                 for it in &report.items {
+                    let dp = it
+                        .diff_preview
+                        .as_deref()
+                        .map(|d| format!("  {}", d))
+                        .unwrap_or_default();
                     println!(
-                        "  [{:?}] {:11} {:?}  {}  ({})",
+                        "  [{:?}] {:11} {:?}  {}  ({}){}",
                         it.action,
                         it.harness,
                         it.class,
                         it.target_path.display(),
-                        it.reason
+                        it.reason,
+                        dp
                     );
                 }
+            }
+        }
+        Commands::Validate => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let report = manifest.validate();
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Validation: {} ({} error(s), {} warning(s))",
+                    if report.valid { "VALID" } else { "INVALID" },
+                    report.errors,
+                    report.warnings
+                );
+                for iss in &report.issues {
+                    println!(
+                        "  [{}] ({}) {} — {}",
+                        if iss.is_error { "ERR " } else { "WARN" },
+                        iss.code,
+                        iss.path,
+                        iss.message
+                    );
+                }
+            }
+            if !report.valid {
+                std::process::exit(1);
             }
         }
         Commands::Apply => {

@@ -49,6 +49,8 @@ pub struct PlanItem {
     pub class: ResourceClass,
     pub action: PlanAction,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_preview: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

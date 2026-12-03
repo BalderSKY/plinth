@@ -41,6 +41,7 @@ pub async fn run_server(addr: SocketAddr, state: Arc<AppState>) -> Result<()> {
     let app = Router::new()
         .route("/api/status", get(api_status))
         .route("/api/plan", get(api_plan))
+        .route("/api/validate", get(api_validate))
         .route("/api/audit", get(api_audit))
         .route("/api/magpie", get(api_magpie))
         .route("/api/events", get(api_events))
@@ -74,6 +75,11 @@ async fn api_plan(State(st): State<Arc<AppState>>) -> Response {
         Ok(r) => Json(r).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
+}
+
+async fn api_validate(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    Json(m.validate()).into_response()
 }
 
 async fn api_audit(State(st): State<Arc<AppState>>) -> Response {

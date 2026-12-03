@@ -43,14 +43,36 @@ impl Default for DriftConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransport {
+    Stdio,
+    Http,
+    Sse,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct McpServerSpec {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<McpTransport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -61,6 +83,21 @@ pub struct McpServerSpec {
     pub disabled_tools: Vec<String>,
     #[serde(default = "default_harnesses")]
     pub harnesses: Vec<String>,
+}
+
+impl McpServerSpec {
+    pub fn inferred_transport(&self) -> McpTransport {
+        if let Some(t) = &self.transport {
+            return t.clone();
+        }
+        if let Some(u) = &self.url {
+            if u.ends_with("/sse") || u.contains("/sse?") {
+                return McpTransport::Sse;
+            }
+            return McpTransport::Http;
+        }
+        McpTransport::Stdio
+    }
 }
 
 fn default_harnesses() -> Vec<String> {
@@ -175,6 +212,94 @@ impl Default for EnvManifest {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ValidationIssue {
+    pub is_error: bool,
+    pub code: String,
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ValidationReport {
+    pub valid: bool,
+    pub errors: usize,
+    pub warnings: usize,
+    pub issues: Vec<ValidationIssue>,
+}
+
+/// Detect common plaintext API key/token patterns (I1-02).
+pub fn detect_plaintext_secret(val: &str) -> Option<&'static str> {
+    if val.contains("${env:") || val.contains("${secret:") {
+        return None;
+    }
+    let prefixes = [
+        ("sk-", "OpenAI/Anthropic-style key"),
+        ("ghp_", "GitHub personal access token"),
+        ("github_pat_", "GitHub fine-grained PAT"),
+        ("xoxb-", "Slack bot token"),
+        ("xoxp-", "Slack user token"),
+        ("AIza", "Google API key"),
+        ("AKIA", "AWS access key ID"),
+        ("sbp_", "Supabase token"),
+        ("Bearer ", "Raw Bearer token"),
+    ];
+    for (p, label) in prefixes {
+        if val.starts_with(p) || (p == "Bearer " && val.contains("Bearer ") && val.len() > 20) {
+            return Some(label);
+        }
+    }
+    None
+}
+
+/// Extract `${env:VAR}` variable names referenced inside a string (I1-03).
+pub fn extract_env_refs(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = input;
+    while let Some(idx) = rest.find("${env:") {
+        let after = &rest[idx + 6..];
+        if let Some(end) = after.find('}') {
+            let var = after[..end].trim();
+            if !var.is_empty() {
+                out.push(var.to_string());
+            }
+            rest = &after[end + 1..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Resolve `${env:VAR}` references against current process environment.
+/// Returns `(resolved_string, missing_var_names)`.
+pub fn resolve_env_refs(input: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(input.len());
+    let mut missing = Vec::new();
+    let mut rest = input;
+    while let Some(idx) = rest.find("${env:") {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + 6..];
+        if let Some(end) = after.find('}') {
+            let var = after[..end].trim();
+            match std::env::var(var) {
+                Ok(val) => out.push_str(&val),
+                Err(_) => {
+                    missing.push(var.to_string());
+                    out.push_str(&format!("${{env:{}}}", var));
+                }
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[idx..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    (out, missing)
+}
+
 impl EnvManifest {
     pub fn load(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
@@ -208,6 +333,103 @@ impl EnvManifest {
             out.rules.retain(|k, _| allowed_rules.contains(k));
         }
         out
+    }
+
+    /// Strict pre-flight validation of manifest schema, secrets, hooks JSON, and env refs (I1-12).
+    pub fn validate(&self) -> ValidationReport {
+        let mut issues = Vec::new();
+        if self.version == 0 {
+            issues.push(ValidationIssue {
+                is_error: true,
+                code: "invalid_version".into(),
+                path: "version".into(),
+                message: "manifest version must be >= 1".into(),
+            });
+        }
+        for (name, spec) in &self.mcp_servers {
+            let has_cmd = spec.command.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+            let has_url = spec.url.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+            if !has_cmd && !has_url {
+                issues.push(ValidationIssue {
+                    is_error: true,
+                    code: "mcp_missing_endpoint".into(),
+                    path: format!("mcp_servers.{}", name),
+                    message: "MCP server must define either `command` or `url`".into(),
+                });
+            }
+            if has_cmd && has_url {
+                issues.push(ValidationIssue {
+                    is_error: true,
+                    code: "mcp_ambiguous_endpoint".into(),
+                    path: format!("mcp_servers.{}", name),
+                    message: "MCP server cannot set both `command` and `url`".into(),
+                });
+            }
+            if spec.harnesses.is_empty() {
+                issues.push(ValidationIssue {
+                    is_error: false,
+                    code: "mcp_no_harnesses".into(),
+                    path: format!("mcp_servers.{}.harnesses", name),
+                    message: "MCP server targets 0 harnesses".into(),
+                });
+            }
+            // Check plaintext secrets in env & headers
+            for (k, v) in &spec.env {
+                if let Some(kind) = detect_plaintext_secret(v) {
+                    issues.push(ValidationIssue {
+                        is_error: false,
+                        code: "plaintext_secret".into(),
+                        path: format!("mcp_servers.{}.env.{}", name, k),
+                        message: format!("Plaintext {} detected; prefer `${{env:{}}}`", kind, k),
+                    });
+                }
+            }
+            for (k, v) in &spec.headers {
+                if let Some(kind) = detect_plaintext_secret(v) {
+                    issues.push(ValidationIssue {
+                        is_error: false,
+                        code: "plaintext_secret".into(),
+                        path: format!("mcp_servers.{}.headers.{}", name, k),
+                        message: format!("Plaintext {} in HTTP header; prefer `${{env:...}}`", kind),
+                    });
+                }
+            }
+            // Check foreign Claude var leaking into non-Claude harnesses (I1-05)
+            let targets_non_claude = spec.harnesses.iter().any(|h| h != "claude");
+            if targets_non_claude {
+                let joined = format!(
+                    "{} {}",
+                    spec.command.as_deref().unwrap_or(""),
+                    spec.args.join(" ")
+                );
+                if joined.contains("${CLAUDE_PLUGIN_ROOT}") || joined.contains("$CLAUDE_PLUGIN_ROOT") {
+                    issues.push(ValidationIssue {
+                        is_error: false,
+                        code: "foreign_var_leak".into(),
+                        path: format!("mcp_servers.{}", name),
+                        message: "Contains `${CLAUDE_PLUGIN_ROOT}` while targeting non-Claude harnesses (breaks Codex handshake)".into(),
+                    });
+                }
+            }
+        }
+        for (name, hook) in &self.hooks {
+            if serde_json::from_str::<serde_json::Value>(&hook.raw_json).is_err() {
+                issues.push(ValidationIssue {
+                    is_error: true,
+                    code: "invalid_hook_json".into(),
+                    path: format!("hooks.{}.raw_json", name),
+                    message: "Hook raw_json is not valid JSON".into(),
+                });
+            }
+        }
+        let errors = issues.iter().filter(|i| i.is_error).count();
+        let warnings = issues.len() - errors;
+        ValidationReport {
+            valid: errors == 0,
+            errors,
+            warnings,
+            issues,
+        }
     }
 
     pub fn sha256(&self) -> String {

@@ -3,7 +3,11 @@ pub mod model;
 pub mod state;
 pub mod store;
 
-pub use manifest::{DriftConfig, DriftMode, EnvManifest, HookSpec, McpServerSpec, ProfileSpec, RuleSpec, SkillsSpec};
+pub use manifest::{
+    detect_plaintext_secret, extract_env_refs, resolve_env_refs, DriftConfig, DriftMode,
+    EnvManifest, HookSpec, McpServerSpec, McpTransport, ProfileSpec, RuleSpec, SkillsSpec,
+    ValidationIssue, ValidationReport,
+};
 pub use model::{
     ApplyReport, AuditFinding, AuditReport, ContextBudgetReport, DriftItem, HarnessBudget,
     HarnessStatus, PatchFormat, PlanAction, PlanItem, PlanReport, ProjectedTarget, ResourceClass,

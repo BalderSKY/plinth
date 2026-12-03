@@ -20,9 +20,14 @@ fn sample_manifest() -> EnvManifest {
     m.mcp_servers.insert(
         "codegraph".into(),
         McpServerSpec {
+            enabled: true,
+            transport: None,
             command: Some("/home/dev/.local/bin/codegraph-server".into()),
             args: vec!["--graph-only".into()],
+            cwd: None,
             url: None,
+            headers: BTreeMap::new(),
+            timeout_secs: None,
             env: BTreeMap::new(),
             env_vars: vec![],
             enabled_tools: vec![],

@@ -2,26 +2,37 @@ use crate::magpie::inspect_magpie;
 use crate::patcher::canonical_json_value_hash;
 use anyhow::Result;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use substrate_core::{
-    AuditFinding, AuditReport, CasStore, ContextBudgetReport, EnvManifest, HarnessBudget,
-    HookSpec, McpServerSpec, PatchFormat, ProjectedTarget, ResourceClass, RuleSpec, Severity,
+    detect_plaintext_secret, extract_env_refs, resolve_env_refs, AuditFinding, AuditReport,
+    CasStore, ContextBudgetReport, EnvManifest, HarnessBudget, HookSpec, McpServerSpec,
+    McpTransport, PatchFormat, ProjectedTarget, ResourceClass, RuleSpec, Severity,
 };
 
 fn build_mcp_json_for_harness(manifest: &EnvManifest, harness: &str) -> Value {
     let mut map = Map::new();
     for (name, spec) in &manifest.mcp_servers {
+        if !spec.enabled {
+            continue;
+        }
         if !spec.harnesses.iter().any(|h| h == harness || h == "*") {
             continue;
         }
         let mut obj = Map::new();
+        let transport = spec.inferred_transport();
+
         if let Some(url) = &spec.url {
+            let (resolved_url, _) = resolve_env_refs(url);
             if harness == "claude" {
-                obj.insert("type".into(), Value::String("http".into()));
+                let t_str = match transport {
+                    McpTransport::Sse => "sse",
+                    _ => "http",
+                };
+                obj.insert("type".into(), Value::String(t_str.into()));
             }
-            obj.insert("url".into(), Value::String(url.clone()));
+            obj.insert("url".into(), Value::String(resolved_url));
         } else if let Some(cmd) = &spec.command {
             if harness == "claude" {
                 obj.insert("type".into(), Value::String("stdio".into()));
@@ -33,41 +44,72 @@ fn build_mcp_json_for_harness(manifest: &EnvManifest, harness: &str) -> Value {
                     Value::Array(spec.args.iter().map(|a| Value::String(a.clone())).collect()),
                 );
             }
+            if let Some(cwd) = &spec.cwd {
+                obj.insert("cwd".into(), Value::String(cwd.clone()));
+            }
         }
+
+        // HTTP headers (I1-06)
+        if !spec.headers.is_empty() {
+            let mut hm = Map::new();
+            for (k, v) in &spec.headers {
+                let (rv, _) = resolve_env_refs(v);
+                hm.insert(k.clone(), Value::String(rv));
+            }
+            let header_key = if harness == "codex" {
+                "http_headers"
+            } else {
+                "headers"
+            };
+            obj.insert(header_key.into(), Value::Object(hm));
+        }
+
+        // Timeout mapping (I1-09)
+        if let Some(t) = spec.timeout_secs {
+            let tk = if harness == "codex" {
+                "startup_timeout_sec"
+            } else {
+                "timeout"
+            };
+            obj.insert(tk.into(), Value::Number(t.into()));
+        }
+
+        // Env & Codex env_vars auto-promotion (I1-03, I1-11)
+        let mut promoted_codex_vars: BTreeSet<String> = spec.env_vars.iter().cloned().collect();
         if !spec.env.is_empty() {
             let mut em = Map::new();
             for (k, v) in &spec.env {
-                em.insert(k.clone(), Value::String(v.clone()));
+                let refs = extract_env_refs(v);
+                // If Codex and value is pure `${env:KEY}` matching env key, promote to native `env_vars` (zero plaintext on disk!)
+                if harness == "codex" && refs.len() == 1 && v.trim() == format!("${{env:{}}}", refs[0]) {
+                    promoted_codex_vars.insert(refs[0].clone());
+                } else {
+                    let (rv, _) = resolve_env_refs(v);
+                    em.insert(k.clone(), Value::String(rv));
+                }
             }
-            obj.insert("env".into(), Value::Object(em));
+            if !em.is_empty() {
+                obj.insert("env".into(), Value::Object(em));
+            }
         }
+
         if harness == "codex" {
-            if !spec.env_vars.is_empty() {
+            if !promoted_codex_vars.is_empty() {
                 obj.insert(
                     "env_vars".into(),
-                    Value::Array(spec.env_vars.iter().map(|a| Value::String(a.clone())).collect()),
+                    Value::Array(promoted_codex_vars.into_iter().map(Value::String).collect()),
                 );
             }
             if !spec.enabled_tools.is_empty() {
                 obj.insert(
                     "enabled_tools".into(),
-                    Value::Array(
-                        spec.enabled_tools
-                            .iter()
-                            .map(|a| Value::String(a.clone()))
-                            .collect(),
-                    ),
+                    Value::Array(spec.enabled_tools.iter().map(|a| Value::String(a.clone())).collect()),
                 );
             }
             if !spec.disabled_tools.is_empty() {
                 obj.insert(
                     "disabled_tools".into(),
-                    Value::Array(
-                        spec.disabled_tools
-                            .iter()
-                            .map(|a| Value::String(a.clone()))
-                            .collect(),
-                    ),
+                    Value::Array(spec.disabled_tools.iter().map(|a| Value::String(a.clone())).collect()),
                 );
             }
         }
@@ -188,7 +230,7 @@ pub fn compile_targets(home: &Path, manifest: &EnvManifest) -> Result<Vec<Projec
         });
     }
 
-    // 5. Explicit Hooks (Class A) across any harness (claude, codex, antigravity, pi, omp)
+    // 5. Explicit Hooks (Class A) across any harness
     for (hook_name, spec) in &resolved.hooks {
         let mut body = spec.raw_json.clone();
         if !body.ends_with('\n') {
@@ -209,43 +251,66 @@ pub fn compile_targets(home: &Path, manifest: &EnvManifest) -> Result<Vec<Projec
     Ok(targets)
 }
 
-/// Read-only import of existing local harness configs into an EnvManifest draft.
-pub fn import_local_manifest(home: &Path) -> EnvManifest {
-    let mut manifest = EnvManifest::default();
-
-    // Import MCP from ~/.claude.json
-    if let Ok(raw) = fs::read_to_string(home.join(".claude.json")) {
-        if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) {
-            if let Some(Value::Object(servers)) = root.get("mcpServers") {
-                for (name, v) in servers {
-                    let entry = manifest
-                        .mcp_servers
-                        .entry(name.clone())
-                        .or_insert_with(|| McpServerSpec {
-                            command: v.get("command").and_then(|x| x.as_str()).map(String::from),
-                            args: v
-                                .get("args")
-                                .and_then(|x| x.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|s| s.as_str().map(String::from))
-                                        .collect()
-                                })
-                                .unwrap_or_default(),
-                            url: v.get("url").and_then(|x| x.as_str()).map(String::from),
-                            env: BTreeMap::new(),
-                            env_vars: vec![],
-                            enabled_tools: vec![],
-                            disabled_tools: vec![],
-                            harnesses: vec![],
-                        });
-                    if !entry.harnesses.contains(&"claude".to_string()) {
-                        entry.harnesses.push("claude".into());
-                    }
+fn sanitize_imported_map(raw_map: Option<&Map<String, Value>>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(m) = raw_map {
+        for (k, v) in m {
+            if let Some(s) = v.as_str() {
+                if detect_plaintext_secret(s).is_some() {
+                    let var_name = k
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+                        .collect::<String>();
+                    out.insert(k.clone(), format!("${{env:{}}}", var_name));
+                } else {
+                    out.insert(k.clone(), s.to_string());
                 }
             }
         }
     }
+    out
+}
+
+fn import_json_mcp_file(manifest: &mut EnvManifest, path: &Path, harness: &str) {
+    let Ok(raw) = fs::read_to_string(path) else { return };
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else { return };
+    let Some(Value::Object(servers)) = root.get("mcpServers") else { return };
+    for (name, v) in servers {
+        let entry = manifest
+            .mcp_servers
+            .entry(name.clone())
+            .or_insert_with(|| McpServerSpec {
+                enabled: true,
+                transport: None,
+                command: v.get("command").and_then(|x| x.as_str()).map(String::from),
+                args: v
+                    .get("args")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+                    .unwrap_or_default(),
+                cwd: v.get("cwd").and_then(|x| x.as_str()).map(String::from),
+                url: v.get("url").and_then(|x| x.as_str()).map(String::from),
+                headers: sanitize_imported_map(v.get("headers").and_then(|x| x.as_object())),
+                timeout_secs: v.get("timeout").and_then(|x| x.as_u64()),
+                env: sanitize_imported_map(v.get("env").and_then(|x| x.as_object())),
+                env_vars: vec![],
+                enabled_tools: vec![],
+                disabled_tools: vec![],
+                harnesses: vec![],
+            });
+        if !entry.harnesses.contains(&harness.to_string()) {
+            entry.harnesses.push(harness.into());
+        }
+    }
+}
+
+/// Read-only import across all 5 harnesses with deduplication & plaintext secret sanitization (I1-15, I1-16).
+pub fn import_local_manifest(home: &Path) -> EnvManifest {
+    let mut manifest = EnvManifest::default();
+
+    import_json_mcp_file(&mut manifest, &home.join(".claude.json"), "claude");
+    import_json_mcp_file(&mut manifest, &home.join(".gemini/config/mcp_config.json"), "antigravity");
+    import_json_mcp_file(&mut manifest, &home.join(".omp/agent/mcp.json"), "omp");
 
     // Import MCP from ~/.codex/config.toml
     if let Ok(raw) = fs::read_to_string(home.join(".codex/config.toml")) {
@@ -256,44 +321,33 @@ pub fn import_local_manifest(home: &Path) -> EnvManifest {
                         .mcp_servers
                         .entry(name.clone())
                         .or_insert_with(|| McpServerSpec {
+                            enabled: true,
+                            transport: None,
                             command: v.get("command").and_then(|x| x.as_str()).map(String::from),
                             args: v
                                 .get("args")
                                 .and_then(|x| x.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|s| s.as_str().map(String::from))
-                                        .collect()
-                                })
+                                .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                                 .unwrap_or_default(),
+                            cwd: v.get("cwd").and_then(|x| x.as_str()).map(String::from),
                             url: v.get("url").and_then(|x| x.as_str()).map(String::from),
+                            headers: BTreeMap::new(),
+                            timeout_secs: v.get("startup_timeout_sec").and_then(|x| x.as_integer()).map(|n| n as u64),
                             env: BTreeMap::new(),
                             env_vars: v
                                 .get("env_vars")
                                 .and_then(|x| x.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|s| s.as_str().map(String::from))
-                                        .collect()
-                                })
+                                .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                                 .unwrap_or_default(),
                             enabled_tools: v
                                 .get("enabled_tools")
                                 .and_then(|x| x.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|s| s.as_str().map(String::from))
-                                        .collect()
-                                })
+                                .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                                 .unwrap_or_default(),
                             disabled_tools: v
                                 .get("disabled_tools")
                                 .and_then(|x| x.as_array())
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|s| s.as_str().map(String::from))
-                                        .collect()
-                                })
+                                .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                                 .unwrap_or_default(),
                             harnesses: vec![],
                         });
@@ -305,7 +359,7 @@ pub fn import_local_manifest(home: &Path) -> EnvManifest {
         }
     }
 
-    // Import Codex AGENTS.md if present
+    // Import Codex AGENTS.md
     if let Ok(md) = fs::read_to_string(home.join(".codex/AGENTS.md")) {
         if !md.trim().is_empty() {
             manifest.rules.insert(
@@ -318,17 +372,23 @@ pub fn import_local_manifest(home: &Path) -> EnvManifest {
         }
     }
 
-    // Import Claude settings.json hooks if present
-    if let Ok(raw) = fs::read_to_string(home.join(".claude/settings.json")) {
-        if serde_json::from_str::<Value>(&raw).is_ok() {
-            manifest.hooks.insert(
-                "claude-settings".into(),
-                HookSpec {
-                    harness: "claude".into(),
-                    target_rel: ".claude/settings.json".into(),
-                    raw_json: raw,
-                },
-            );
+    // Import hooks from claude, codex, antigravity
+    for (key, harness, rel) in [
+        ("claude-settings", "claude", ".claude/settings.json"),
+        ("codex-hooks", "codex", ".codex/hooks.json"),
+        ("antigravity-hooks", "antigravity", ".gemini/config/hooks.json"),
+    ] {
+        if let Ok(raw) = fs::read_to_string(home.join(rel)) {
+            if serde_json::from_str::<Value>(&raw).is_ok() {
+                manifest.hooks.insert(
+                    key.into(),
+                    HookSpec {
+                        harness: harness.into(),
+                        target_rel: rel.into(),
+                        raw_json: raw,
+                    },
+                );
+            }
         }
     }
 
@@ -343,9 +403,125 @@ fn expand_home(home: &Path, raw: &str) -> PathBuf {
     }
 }
 
+fn is_unpinned_runner(spec: &McpServerSpec) -> Option<String> {
+    let cmd = spec.command.as_deref().unwrap_or("");
+    if cmd == "npx" || cmd.ends_with("/npx") {
+        let pkg = spec.args.iter().find(|a| !a.starts_with('-'));
+        if let Some(p) = pkg {
+            let has_version = p.rfind('@').map(|i| i > 0).unwrap_or(false) && !p.ends_with("@latest");
+            if !has_version {
+                return Some(format!("Unpinned npx package `{}` (supply-chain drift risk; pin exact @x.y.z)", p));
+            }
+        }
+    }
+    if cmd == "uvx" || cmd.ends_with("/uvx") {
+        let pkg = spec.args.iter().find(|a| !a.starts_with('-'));
+        if let Some(p) = pkg {
+            if !p.contains("==") && !p.contains('@') {
+                return Some(format!("Unpinned uvx package `{}` (pin exact version)", p));
+            }
+        }
+    }
+    None
+}
+
 /// Environment Audit & Startup Context Budget Estimator
 pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
     let mut findings = Vec::new();
+
+    // 0. Manifest validation issues (secrets, foreign vars, schema errors)
+    let val = manifest.validate();
+    for iss in val.issues {
+        findings.push(AuditFinding {
+            severity: if iss.is_error { Severity::Error } else { Severity::Warn },
+            category: iss.code,
+            harness: "manifest".into(),
+            path: None,
+            message: format!("{}: {}", iss.path, iss.message),
+        });
+    }
+
+    // I1-01: Silently ignored shadow config detection (~/.claude/mcp.json)
+    let shadow_claude_mcp = home.join(".claude/mcp.json");
+    if shadow_claude_mcp.exists() {
+        findings.push(AuditFinding {
+            severity: Severity::Warn,
+            category: "shadow_config".into(),
+            harness: "claude".into(),
+            path: Some(shadow_claude_mcp),
+            message: "~/.claude/mcp.json exists but is silently ignored by Claude Code CLI (which reads ~/.claude.json)".into(),
+        });
+    }
+
+    // I1-04: Unpinned npx/uvx runners
+    for (name, spec) in &manifest.mcp_servers {
+        if spec.enabled {
+            if let Some(msg) = is_unpinned_runner(spec) {
+                findings.push(AuditFinding {
+                    severity: Severity::Warn,
+                    category: "unpinned_runner".into(),
+                    harness: "manifest".into(),
+                    path: None,
+                    message: format!("mcp_servers.{}: {}", name, msg),
+                });
+            }
+        }
+    }
+
+    // I1-17: Malformed JSON/TOML + backup clutter audit across harnesses
+    for (harness, rel, is_toml) in [
+        ("claude", ".claude.json", false),
+        ("claude", ".claude/settings.json", false),
+        ("codex", ".codex/config.toml", true),
+        ("antigravity", ".gemini/config/mcp_config.json", false),
+        ("pi", ".pi/agent/settings.json", false),
+        ("omp", ".omp/agent/mcp.json", false),
+    ] {
+        let p = home.join(rel);
+        if p.exists() {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                let ok = if is_toml {
+                    toml::from_str::<toml::Value>(&raw).is_ok()
+                } else {
+                    serde_json::from_str::<Value>(&raw).is_ok()
+                };
+                if !ok {
+                    findings.push(AuditFinding {
+                        severity: Severity::Error,
+                        category: "malformed_config".into(),
+                        harness: harness.into(),
+                        path: Some(p),
+                        message: "Live config file is syntactically malformed (Substrate refuses destructive overwrite)".into(),
+                    });
+                }
+            }
+        }
+    }
+    for (harness, dir_rel) in [
+        ("claude", ".claude"),
+        ("codex", ".codex"),
+        ("omp", ".omp/agent"),
+    ] {
+        let dir = home.join(dir_rel);
+        if let Ok(rd) = fs::read_dir(&dir) {
+            let bak_count = rd
+                .flatten()
+                .filter(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    n.contains(".bak") || n.starts_with(".forge-backup-")
+                })
+                .count();
+            if bak_count >= 10 {
+                findings.push(AuditFinding {
+                    severity: Severity::Info,
+                    category: "backup_clutter".into(),
+                    harness: harness.into(),
+                    path: Some(dir),
+                    message: format!("{} legacy backup files/dirs detected in {}", bak_count, dir_rel),
+                });
+            }
+        }
+    }
 
     // 1. Check magpie library overlap
     let magpie = inspect_magpie(home);
@@ -376,10 +552,8 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
                 });
                 continue;
             }
-            let skill_md = p.join("SKILL.md");
-            if skill_md.is_file() {
+            if p.join("SKILL.md").is_file() {
                 total_skills += 1;
-                // Estimate ~180 bytes of frontmatter description injected into system prompt per skill
                 skill_desc_bytes += 180;
             }
         }
@@ -402,7 +576,7 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
         }
     }
 
-    // 4. Context token budget estimation (~4 bytes/token heuristic + ~350 tokens/MCP server schema)
+    // 4. Context token budget estimation
     let harnesses = ["claude", "codex", "antigravity", "pi", "omp"];
     let mut per_harness = Vec::new();
     let resolved = manifest.resolved(None);
@@ -410,7 +584,7 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
         let mcp_count = resolved
             .mcp_servers
             .values()
-            .filter(|s| s.harnesses.iter().any(|x| x == h || x == "*"))
+            .filter(|s| s.enabled && s.harnesses.iter().any(|x| x == h || x == "*"))
             .count();
         let rules_bytes: usize = resolved
             .rules

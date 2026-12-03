@@ -119,21 +119,62 @@ impl ProjectionEngine {
         }
     }
 
+    fn compute_diff_preview(&self, t: &ProjectedTarget) -> Option<String> {
+        if t.class != ResourceClass::ClassB {
+            return None;
+        }
+        let desired_keys: std::collections::BTreeSet<String> =
+            serde_json::from_str::<Value>(&t.desired_payload)
+                .ok()
+                .and_then(|v| v.as_object().map(|m| m.keys().cloned().collect()))
+                .unwrap_or_default();
+        let existing_keys: std::collections::BTreeSet<String> =
+            fs::read_to_string(&t.target_path)
+                .ok()
+                .and_then(|raw| match &t.format {
+                    PatchFormat::JsonTopKey(k) => serde_json::from_str::<Value>(&raw)
+                        .ok()
+                        .and_then(|v| v.get(k)?.as_object().map(|m| m.keys().cloned().collect())),
+                    PatchFormat::TomlTable(k) => toml::from_str::<toml::Value>(&raw)
+                        .ok()
+                        .and_then(|v| v.get(k)?.as_table().map(|m| m.keys().cloned().collect())),
+                    PatchFormat::RawBytes => None,
+                })
+                .unwrap_or_default();
+        let added: Vec<_> = desired_keys.difference(&existing_keys).cloned().collect();
+        let removed: Vec<_> = existing_keys.difference(&desired_keys).cloned().collect();
+        let mut parts = Vec::new();
+        if !added.is_empty() {
+            parts.push(format!("+[{}]", added.join(", ")));
+        }
+        if !removed.is_empty() {
+            parts.push(format!("-[{}]", removed.join(", ")));
+        }
+        if parts.is_empty() {
+            parts.push("~[modified values]".into());
+        }
+        Some(parts.join(" "))
+    }
+
     pub fn plan(&self, manifest: &EnvManifest) -> Result<PlanReport> {
         let targets = compile_targets(&self.home, manifest)?;
         let mut items = Vec::new();
         let mut changes_needed = 0usize;
         for t in targets {
             let (_intact, _actual, reason, action) = self.inspect_target(&t);
-            if action != PlanAction::NoOp {
+            let diff_preview = if action != PlanAction::NoOp {
                 changes_needed += 1;
-            }
+                self.compute_diff_preview(&t)
+            } else {
+                None
+            };
             items.push(PlanItem {
                 harness: t.harness,
                 target_path: t.target_path,
                 class: t.class,
                 action,
                 reason,
+                diff_preview,
             });
         }
         Ok(PlanReport {
@@ -216,10 +257,32 @@ impl ProjectionEngine {
             }
             ResourceClass::ClassB => {
                 let existing = if t.target_path.exists() {
-                    fs::read_to_string(&t.target_path).unwrap_or_default()
+                    fs::read_to_string(&t.target_path)?
                 } else {
                     String::new()
                 };
+                // I1-14: Refuse destructive overwrite if existing Class B file is syntactically corrupted
+                if !existing.trim().is_empty() {
+                    match &t.format {
+                        PatchFormat::JsonTopKey(_) => {
+                            serde_json::from_str::<Value>(&existing).with_context(|| {
+                                format!(
+                                    "refusing destructive overwrite of corrupted JSON file {}",
+                                    t.target_path.display()
+                                )
+                            })?;
+                        }
+                        PatchFormat::TomlTable(_) => {
+                            toml::from_str::<toml::Value>(&existing).with_context(|| {
+                                format!(
+                                    "refusing destructive overwrite of corrupted TOML file {}",
+                                    t.target_path.display()
+                                )
+                            })?;
+                        }
+                        PatchFormat::RawBytes => {}
+                    }
+                }
                 let desired_val: Value = serde_json::from_str(&t.desired_payload)?;
                 let (patched, changed) = match &t.format {
                     PatchFormat::JsonTopKey(k) => patch_json_top_key(&existing, k, &desired_val)?,
@@ -232,7 +295,13 @@ impl ProjectionEngine {
                 let parent = t.target_path.parent().unwrap_or_else(|| Path::new("."));
                 let tmp = parent.join(format!(".substrate-patch-{}.tmp", Uuid::new_v4()));
                 fs::write(&tmp, patched.as_bytes())?;
-                if let Ok(meta) = fs::metadata(&t.target_path) {
+                // I1-19: Enforce restrictive 0600 if payload carries headers/env, else preserve existing mode
+                let has_sensitive = t.desired_payload.contains("\"headers\"")
+                    || t.desired_payload.contains("\"http_headers\"")
+                    || t.desired_payload.contains("\"env\"");
+                if has_sensitive {
+                    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+                } else if let Ok(meta) = fs::metadata(&t.target_path) {
                     let mode = meta.permissions().mode() & 0o777;
                     if mode != 0 {
                         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
@@ -246,21 +315,37 @@ impl ProjectionEngine {
 
     /// Transactional, 100% idempotent apply: if no changes are needed, writes 0 files and creates 0 snapshots.
     pub fn apply(&self, manifest: &EnvManifest, reason: &str) -> Result<ApplyReport> {
+        // I1-12: Pre-flight manifest validation before mutating disk
+        let val = manifest.validate();
+        if !val.valid {
+            let errs: Vec<String> = val
+                .issues
+                .iter()
+                .filter(|i| i.is_error)
+                .map(|i| format!("{}: {}", i.path, i.message))
+                .collect();
+            return Err(anyhow!("manifest validation failed:\n  {}", errs.join("\n  ")));
+        }
+
         let targets = compile_targets(&self.home, manifest)?;
         let mut plan_items = Vec::new();
         let mut dirty_indices = Vec::new();
 
         for (i, t) in targets.iter().enumerate() {
             let (_intact, _actual, r, action) = self.inspect_target(t);
-            if action != PlanAction::NoOp {
+            let diff_preview = if action != PlanAction::NoOp {
                 dirty_indices.push(i);
-            }
+                self.compute_diff_preview(t)
+            } else {
+                None
+            };
             plan_items.push(PlanItem {
                 harness: t.harness.clone(),
                 target_path: t.target_path.clone(),
                 class: t.class,
                 action,
                 reason: r,
+                diff_preview,
             });
         }
 
