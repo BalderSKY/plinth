@@ -5,9 +5,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use substrate_adapters::{
-    compile_targets, evaluate_hook_stdin, export_claude_mcp_json, generate_pretooluse_snippet,
-    import_local_manifest, inspect_magpie, lint_hooks, project_workspace_files, run_audit,
-    scan_skills, ProjectionEngine,
+    check_mcp_health, compile_targets, evaluate_hook_stdin, export_claude_mcp_json,
+    generate_pretooluse_snippet, import_local_manifest, inspect_magpie, lint_hooks,
+    project_workspace_files, run_audit, scan_skills, ProjectionEngine,
 };
 use substrate_core::{EnvManifest, ResourceClass};
 use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
@@ -92,6 +92,13 @@ enum Commands {
     Profile {
         #[command(subcommand)]
         action: ProfileAction,
+    },
+    /// Run MCP server healthchecks (binary resolution, missing env, optional live JSON-RPC probe)
+    Mcp {
+        #[arg(long)]
+        probe: bool,
+        #[arg(long, default_value_t = 3000)]
+        timeout_ms: u64,
     },
     /// Project workspace-scoped .mcp.json, AGENTS.md, and CLAUDE.md
     Workspace {
@@ -503,6 +510,26 @@ async fn main() -> Result<()> {
                 ProfileAction::ExportMcp { name } => {
                     let val = export_claude_mcp_json(&manifest, name.as_deref());
                     println!("{}", serde_json::to_string_pretty(&val)?);
+                }
+            }
+        }
+        Commands::Mcp { probe, timeout_ms } => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let rep = check_mcp_health(&manifest, probe, timeout_ms);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "MCP Health: {} healthy | {} degraded | {} unhealthy | {} disabled",
+                    rep.healthy, rep.degraded, rep.unhealthy, rep.disabled
+                );
+                for s in &rep.servers {
+                    let lat = s.latency_ms.map(|l| format!(" ({:.1}ms)", l)).unwrap_or_default();
+                    let info = s.server_info.as_deref().map(|i| format!(" [{}]", i)).unwrap_or_default();
+                    println!("  [{:?}] {}{}{}", s.status, s.name, info, lat);
+                    for iss in &s.issues {
+                        println!("      - {}", iss);
+                    }
                 }
             }
         }

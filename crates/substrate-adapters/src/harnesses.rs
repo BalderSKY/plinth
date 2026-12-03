@@ -1,5 +1,6 @@
 use crate::hooks::lint_hooks;
 use crate::magpie::inspect_magpie;
+use crate::mcp_health::{check_mcp_health, HealthStatus};
 use crate::patcher::canonical_json_value_hash;
 use crate::skills::scan_skills;
 use anyhow::Result;
@@ -520,6 +521,22 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
                     harness: harness.into(),
                     path: Some(dir),
                     message: format!("{} legacy backup files/dirs detected in {}", bak_count, dir_rel),
+                });
+            }
+        }
+    }
+
+    // I5-19: Static MCP binary / cwd / missing env checks
+    let mcp_health = check_mcp_health(manifest, false, 1500);
+    for s in &mcp_health.servers {
+        if s.status == HealthStatus::Unhealthy || s.status == HealthStatus::Degraded {
+            for iss in &s.issues {
+                findings.push(AuditFinding {
+                    severity: if s.status == HealthStatus::Unhealthy { Severity::Error } else { Severity::Warn },
+                    category: "mcp_health".into(),
+                    harness: "mcp".into(),
+                    path: s.resolved_binary.clone(),
+                    message: format!("mcp_servers.{}: {}", s.name, iss),
                 });
             }
         }

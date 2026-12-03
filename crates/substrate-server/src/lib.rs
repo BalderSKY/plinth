@@ -10,7 +10,7 @@ use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use substrate_adapters::{inspect_magpie, lint_hooks, run_audit, scan_skills, ProjectionEngine};
+use substrate_adapters::{check_mcp_health, inspect_magpie, lint_hooks, run_audit, scan_skills, ProjectionEngine};
 use substrate_core::EnvManifest;
 use substrate_guard::GuardHandle;
 use tower_http::cors::CorsLayer;
@@ -45,6 +45,7 @@ pub async fn run_server(addr: SocketAddr, state: Arc<AppState>) -> Result<()> {
         .route("/api/audit", get(api_audit))
         .route("/api/skills", get(api_skills))
         .route("/api/hooks", get(api_hooks))
+        .route("/api/mcp/health", get(api_mcp_health))
         .route("/api/magpie", get(api_magpie))
         .route("/api/events", get(api_events))
         .route("/api/snapshots", get(api_snapshots))
@@ -98,6 +99,11 @@ async fn api_skills(State(st): State<Arc<AppState>>) -> Response {
 async fn api_hooks(State(st): State<Arc<AppState>>) -> Response {
     let m = st.manifest.lock().unwrap().clone();
     Json(lint_hooks(&st.engine.home, &m)).into_response()
+}
+
+async fn api_mcp_health(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    Json(check_mcp_health(&m, false, 2000)).into_response()
 }
 
 async fn api_magpie(State(st): State<Arc<AppState>>) -> Response {
