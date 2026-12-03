@@ -1,5 +1,6 @@
 use crate::magpie::inspect_magpie;
 use crate::patcher::canonical_json_value_hash;
+use crate::skills::scan_skills;
 use anyhow::Result;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -535,10 +536,8 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
         });
     }
 
-    // 2. Scan shared skills directory for broken symlinks & count skills
+    // 2. Scan shared skills directory (I2-01..I2-09, I2-18)
     let skills_dir = expand_home(home, &manifest.skills.store_dir);
-    let mut total_skills = 0usize;
-    let mut skill_desc_bytes = 0usize;
     if let Ok(rd) = fs::read_dir(&skills_dir) {
         for entry in rd.flatten() {
             let p = entry.path();
@@ -550,14 +549,57 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
                     path: Some(p),
                     message: "Broken symlink in skills store directory".into(),
                 });
-                continue;
-            }
-            if p.join("SKILL.md").is_file() {
-                total_skills += 1;
-                skill_desc_bytes += 180;
             }
         }
     }
+    let skills_rep = scan_skills(home, manifest);
+    for sk in &skills_rep.skills {
+        for w in &sk.warnings {
+            findings.push(AuditFinding {
+                severity: Severity::Warn,
+                category: "skill_lint".into(),
+                harness: "skills".into(),
+                path: Some(sk.path.clone()),
+                message: format!("{}: {}", sk.name, w),
+            });
+        }
+        for sf in &sk.security_flags {
+            findings.push(AuditFinding {
+                severity: Severity::Error,
+                category: "skill_security".into(),
+                harness: "skills".into(),
+                path: Some(sk.path.clone()),
+                message: format!("{}: {}", sk.name, sf),
+            });
+        }
+    }
+    for dup in &skills_rep.duplicates {
+        findings.push(AuditFinding {
+            severity: Severity::Warn,
+            category: "skill_duplicate".into(),
+            harness: "skills".into(),
+            path: dup.locations.first().cloned(),
+            message: format!(
+                "Duplicate skill `{}` found in {} distinct locations",
+                dup.skill_name,
+                dup.locations.len()
+            ),
+        });
+    }
+    for ov in &skills_rep.overlaps {
+        findings.push(AuditFinding {
+            severity: Severity::Warn,
+            category: "skill_overlap".into(),
+            harness: "skills".into(),
+            path: None,
+            message: format!(
+                "Overlapping descriptions between `{}` and `{}` (Jaccard={:.2})",
+                ov.skill_a, ov.skill_b, ov.similarity
+            ),
+        });
+    }
+    let total_skills = skills_rep.total_enabled;
+    let skill_frontmatter_tokens = skills_rep.total_frontmatter_tokens;
 
     // 3. Check Codex hooks.json vs config.toml [hooks.state.*]
     let codex_hooks = home.join(".codex/hooks.json");
@@ -576,7 +618,7 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
         }
     }
 
-    // 4. Context token budget estimation
+    // 4. Context token budget estimation (exact frontmatter tokens + MCP tool ceiling check I2-09, I2-12, I2-13)
     let harnesses = ["claude", "codex", "antigravity", "pi", "omp"];
     let mut per_harness = Vec::new();
     let resolved = manifest.resolved(None);
@@ -586,22 +628,35 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
             .values()
             .filter(|s| s.enabled && s.harnesses.iter().any(|x| x == h || x == "*"))
             .count();
+        let est_tools = mcp_count * 12;
+        if est_tools >= resolved.max_mcp_tools_warn {
+            findings.push(AuditFinding {
+                severity: Severity::Warn,
+                category: "mcp_tool_ceiling".into(),
+                harness: h.into(),
+                path: None,
+                message: format!(
+                    "Estimated ~{} MCP tools ({} servers) approaches client 128-tool degradation ceiling",
+                    est_tools, mcp_count
+                ),
+            });
+        }
         let rules_bytes: usize = resolved
             .rules
             .values()
             .filter(|r| r.harnesses.iter().any(|x| x == h || x == "*"))
             .map(|r| r.content.len())
             .sum();
-        let est_tokens = (rules_bytes / 4) + (mcp_count * 350) + (skill_desc_bytes / 4);
-        if est_tokens > 12_000 {
+        let est_tokens = (rules_bytes / 4) + (mcp_count * 350) + skill_frontmatter_tokens;
+        if est_tokens > resolved.max_startup_tokens {
             findings.push(AuditFinding {
                 severity: Severity::Warn,
                 category: "context_budget".into(),
                 harness: h.into(),
                 path: None,
                 message: format!(
-                    "High estimated startup context budget (~{} tokens: {} MCPs, {} skills)",
-                    est_tokens, mcp_count, total_skills
+                    "Startup context budget (~{} tokens) exceeds cap ({} tokens): {} MCPs, {} enabled skills",
+                    est_tokens, resolved.max_startup_tokens, mcp_count, total_skills
                 ),
             });
         }

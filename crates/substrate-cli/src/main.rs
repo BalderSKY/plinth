@@ -4,7 +4,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use substrate_adapters::{
-    compile_targets, import_local_manifest, inspect_magpie, run_audit, ProjectionEngine,
+    compile_targets, import_local_manifest, inspect_magpie, run_audit, scan_skills,
+    ProjectionEngine,
 };
 use substrate_core::{EnvManifest, ResourceClass};
 use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
@@ -59,6 +60,15 @@ enum Commands {
     },
     /// Run environment health audit (magpie overlap, broken skills, hooks trust, token budget)
     Audit,
+    /// Inspect installed skills, token bloat, duplicates, description overlaps, and security flags
+    Skills {
+        #[arg(long)]
+        bloat: bool,
+        #[arg(long)]
+        conflicts: bool,
+        #[arg(long)]
+        security: bool,
+    },
     /// Run background inotify drift guard + embedded React Web Console
     Daemon {
         #[arg(long, default_value = "127.0.0.1:4242")]
@@ -308,6 +318,57 @@ async fn main() -> Result<()> {
                         "  {:11} ~{:6} tokens ({} MCP, {}B rules, {} skills)",
                         b.harness, b.estimated_tokens, b.mcp_count, b.rules_bytes, b.skills_count
                     );
+                }
+            }
+        }
+        Commands::Skills {
+            bloat,
+            conflicts,
+            security,
+        } => {
+            let manifest = if manifest_path.exists() {
+                EnvManifest::load(&manifest_path)?
+            } else {
+                EnvManifest::default()
+            };
+            let rep = scan_skills(&home, &manifest);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Skills: {}/{} enabled | ~{} startup frontmatter tokens | {} duplicates | {} overlaps",
+                    rep.total_enabled,
+                    rep.total_installed,
+                    rep.total_frontmatter_tokens,
+                    rep.duplicates.len(),
+                    rep.overlaps.len()
+                );
+                if !conflicts && !security {
+                    for s in rep.skills.iter().filter(|s| !bloat || !s.warnings.is_empty()).take(30) {
+                        println!(
+                            "  {:28} [{}] fm:~{:4}tok body:~{:5}tok ({} lines)",
+                            s.name,
+                            if s.enabled { "ON " } else { "OFF" },
+                            s.estimated_frontmatter_tokens,
+                            s.estimated_body_tokens,
+                            s.body_lines
+                        );
+                    }
+                }
+                if conflicts || (!bloat && !security) {
+                    for d in &rep.duplicates {
+                        println!("  [DUP] {} ({} copies)", d.skill_name, d.locations.len());
+                    }
+                    for o in &rep.overlaps {
+                        println!("  [OVERLAP] {} <-> {} (Jaccard={:.2})", o.skill_a, o.skill_b, o.similarity);
+                    }
+                }
+                if security || (!bloat && !conflicts) {
+                    for s in rep.skills.iter().filter(|s| !s.security_flags.is_empty()) {
+                        for f in &s.security_flags {
+                            println!("  [SECURITY] {}: {}", s.name, f);
+                        }
+                    }
                 }
             }
         }

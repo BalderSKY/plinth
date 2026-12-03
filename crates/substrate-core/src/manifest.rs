@@ -133,6 +133,8 @@ pub struct SkillsSpec {
     pub store_dir: String,
     #[serde(default = "default_skills_enabled")]
     pub enabled: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
 }
 
 fn default_skills_dir() -> String {
@@ -142,11 +144,30 @@ fn default_skills_enabled() -> Vec<String> {
     vec!["*".into()]
 }
 
+impl SkillsSpec {
+    /// Evaluate whether a skill name is enabled (disabled blocklist always wins over enabled allowlist).
+    pub fn is_skill_enabled(&self, name: &str) -> bool {
+        if self.disabled.iter().any(|d| d == name || d == "*") {
+            return false;
+        }
+        self.enabled.iter().any(|e| {
+            if e == "*" {
+                true
+            } else if let Some(prefix) = e.strip_suffix('*') {
+                name.starts_with(prefix)
+            } else {
+                e == name
+            }
+        })
+    }
+}
+
 impl Default for SkillsSpec {
     fn default() -> Self {
         Self {
             store_dir: default_skills_dir(),
             enabled: default_skills_enabled(),
+            disabled: Vec::new(),
         }
     }
 }
@@ -159,6 +180,17 @@ pub struct ProfileSpec {
     pub mcp_servers: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_enabled: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_disabled: Option<Vec<String>>,
+}
+
+fn default_max_startup_tokens() -> usize {
+    12_000
+}
+fn default_max_mcp_tools_warn() -> usize {
+    100
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,6 +199,10 @@ pub struct EnvManifest {
     pub version: u32,
     #[serde(default = "default_profile")]
     pub active_profile: String,
+    #[serde(default = "default_max_startup_tokens")]
+    pub max_startup_tokens: usize,
+    #[serde(default = "default_max_mcp_tools_warn")]
+    pub max_mcp_tools_warn: usize,
     #[serde(default)]
     pub drift: DriftConfig,
     #[serde(default)]
@@ -197,11 +233,15 @@ impl Default for EnvManifest {
                 description: Some("Full development environment".into()),
                 mcp_servers: None,
                 rules: None,
+                skills_enabled: None,
+                skills_disabled: None,
             },
         );
         Self {
             version: 1,
             active_profile: "default".into(),
+            max_startup_tokens: default_max_startup_tokens(),
+            max_mcp_tools_warn: default_max_mcp_tools_warn(),
             drift: DriftConfig::default(),
             mcp_servers: BTreeMap::new(),
             rules: BTreeMap::new(),
@@ -331,6 +371,12 @@ impl EnvManifest {
         }
         if let Some(allowed_rules) = &prof.rules {
             out.rules.retain(|k, _| allowed_rules.contains(k));
+        }
+        if let Some(se) = &prof.skills_enabled {
+            out.skills.enabled = se.clone();
+        }
+        if let Some(sd) = &prof.skills_disabled {
+            out.skills.disabled = sd.clone();
         }
         out
     }
