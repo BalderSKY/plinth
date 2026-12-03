@@ -1,0 +1,16 @@
+[package]
+name = "substrate-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true

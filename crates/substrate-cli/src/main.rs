@@ -1,0 +1,312 @@
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use substrate_adapters::{
+    compile_targets, import_local_manifest, inspect_magpie, run_audit, ProjectionEngine,
+};
+use substrate_core::{EnvManifest, ResourceClass};
+use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
+use substrate_server::{run_server, AppState};
+
+#[derive(Parser)]
+#[command(
+    name = "substrate",
+    version,
+    about = "Immutable Agent Environment Control Plane (CLI + Daemon + Web Console)"
+)]
+struct Cli {
+    /// Override home directory (useful for isolated testing)
+    #[arg(long, env = "SUBSTRATE_HOME")]
+    home: Option<PathBuf>,
+
+    /// Override substrate data directory (default: ~/.substrate)
+    #[arg(long, env = "SUBSTRATE_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+
+    /// Output JSON instead of human-readable tables
+    #[arg(long, global = true)]
+    json: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Initialize ~/.substrate/env.toml (optionally importing local harness configs)
+    Init {
+        #[arg(long)]
+        import_local: bool,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Dry-run diff of desired environment vs live filesystem
+    Plan,
+    /// Transactionally snapshot & apply manifest to all configured harnesses
+    Apply,
+    /// Show live harness × managed environment status matrix
+    Status,
+    /// Show drifted targets only
+    Diff,
+    /// Restore exact pre-apply byte snapshot
+    Rollback {
+        /// Snapshot ID (defaults to latest)
+        snapshot_id: Option<String>,
+    },
+    /// Run environment health audit (magpie overlap, broken skills, hooks trust, token budget)
+    Audit,
+    /// Run background inotify drift guard + embedded React Web Console
+    Daemon {
+        #[arg(long, default_value = "127.0.0.1:4242")]
+        addr: SocketAddr,
+    },
+    /// Alias for `daemon`
+    Web {
+        #[arg(long, default_value = "127.0.0.1:4242")]
+        addr: SocketAddr,
+    },
+    /// Execute a command inside an unprivileged RO bind-mount sandbox (unshare -r -m)
+    Exec {
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        cmd: Vec<String>,
+    },
+}
+
+fn resolve_home(cli: &Cli) -> Result<PathBuf> {
+    if let Some(h) = &cli.home {
+        return Ok(h.clone());
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME environment variable not set")
+}
+
+fn resolve_data_dir(cli: &Cli, home: &std::path::Path) -> PathBuf {
+    cli.data_dir
+        .clone()
+        .unwrap_or_else(|| home.join(".substrate"))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "substrate=info".into()),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    let home = resolve_home(&cli)?;
+    let data_dir = resolve_data_dir(&cli, &home);
+    let manifest_path = data_dir.join("env.toml");
+
+    match cli.command {
+        Commands::Init { import_local, force } => {
+            if manifest_path.exists() && !force {
+                anyhow::bail!(
+                    "manifest already exists at {} (pass --force to overwrite)",
+                    manifest_path.display()
+                );
+            }
+            let manifest = if import_local {
+                import_local_manifest(&home)
+            } else {
+                EnvManifest::default()
+            };
+            manifest.save(&manifest_path)?;
+            let _ = ProjectionEngine::new(home.clone(), &data_dir)?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "manifest_path": manifest_path,
+                        "mcp_servers": manifest.mcp_servers.len(),
+                        "rules": manifest.rules.len(),
+                        "hooks": manifest.hooks.len(),
+                    }))?
+                );
+            } else {
+                println!(
+                    "Initialized Substrate at {}\n  MCP servers: {} | Rules: {} | Hooks: {}",
+                    manifest_path.display(),
+                    manifest.mcp_servers.len(),
+                    manifest.rules.len(),
+                    manifest.hooks.len()
+                );
+            }
+        }
+        Commands::Plan => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let engine = ProjectionEngine::new(home, &data_dir)?;
+            let report = engine.plan(&manifest)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Plan (profile: {}) — {} change(s) needed:",
+                    report.profile, report.changes_needed
+                );
+                for it in &report.items {
+                    println!(
+                        "  [{:?}] {:11} {:?}  {}  ({})",
+                        it.action,
+                        it.harness,
+                        it.class,
+                        it.target_path.display(),
+                        it.reason
+                    );
+                }
+            }
+        }
+        Commands::Apply => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let engine = ProjectionEngine::new(home, &data_dir)?;
+            let report = engine.apply(&manifest, "cli_apply")?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Applied: {} updated, {} unchanged (snapshot: {})",
+                    report.applied_count,
+                    report.noop_count,
+                    report.snapshot_id.as_deref().unwrap_or("none")
+                );
+            }
+        }
+        Commands::Status => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let engine = ProjectionEngine::new(home.clone(), &data_dir)?;
+            let report = engine.status(&manifest)?;
+            let mp = inspect_magpie(&home);
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "status": report,
+                        "magpie": mp,
+                    }))?
+                );
+            } else {
+                println!(
+                    "Substrate Status (profile: {}) — {}/{} intact, {} drifted",
+                    report.active_profile,
+                    report.total_managed - report.total_drifted,
+                    report.total_managed,
+                    report.total_drifted
+                );
+                for h in &report.harnesses {
+                    println!(
+                        "  {:11} {}/{} intact",
+                        h.harness, h.intact_count, h.managed_count
+                    );
+                    for t in &h.targets {
+                        let mark = if t.intact { "OK   " } else { "DRIFT" };
+                        println!(
+                            "    [{}] {:?} {} — {}",
+                            mark,
+                            t.class,
+                            t.target_path.display(),
+                            t.detail
+                        );
+                    }
+                }
+                if mp.detected {
+                    println!(
+                        "Magpie Supply: {} ({})",
+                        if mp.gateway.running { "ONLINE" } else { "IDLE" },
+                        mp.gateway.addr.as_deref().unwrap_or("n/a")
+                    );
+                }
+            }
+        }
+        Commands::Diff => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let engine = ProjectionEngine::new(home, &data_dir)?;
+            let drifts = engine.diff(&manifest)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&drifts)?);
+            } else if drifts.is_empty() {
+                println!("No drift detected.");
+            } else {
+                for d in &drifts {
+                    println!(
+                        "DRIFT [{}] {:?} {} — {}",
+                        d.harness,
+                        d.class,
+                        d.target_path.display(),
+                        d.detail
+                    );
+                }
+            }
+        }
+        Commands::Rollback { snapshot_id } => {
+            let engine = ProjectionEngine::new(home, &data_dir)?;
+            let report = engine.rollback(snapshot_id.as_deref())?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Rolled back snapshot {} ({} file(s) restored)",
+                    report.snapshot_id, report.restored_files
+                );
+            }
+        }
+        Commands::Audit => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let report = run_audit(&home, &manifest);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Audit: {} finding(s) | {} installed skills",
+                    report.findings.len(),
+                    report.budget.total_skills_installed
+                );
+                for f in &report.findings {
+                    println!("  [{:?}] ({}) {}: {}", f.severity, f.category, f.harness, f.message);
+                }
+                println!("Startup Context Token Budget:");
+                for b in &report.budget.per_harness {
+                    println!(
+                        "  {:11} ~{:6} tokens ({} MCP, {}B rules, {} skills)",
+                        b.harness, b.estimated_tokens, b.mcp_count, b.rules_bytes, b.skills_count
+                    );
+                }
+            }
+        }
+        Commands::Daemon { addr } | Commands::Web { addr } => {
+            let manifest = if manifest_path.exists() {
+                EnvManifest::load(&manifest_path)?
+            } else {
+                let m = EnvManifest::default();
+                m.save(&manifest_path)?;
+                m
+            };
+            let engine = Arc::new(ProjectionEngine::new(home, &data_dir)?);
+            let guard = start_drift_guard(engine.clone(), manifest.clone())?;
+            let state = Arc::new(AppState {
+                engine,
+                manifest_path,
+                manifest: Mutex::new(manifest),
+                guard,
+            });
+            run_server(addr, state).await?;
+        }
+        Commands::Exec { cmd } => {
+            let manifest = EnvManifest::load(&manifest_path)?;
+            let targets = compile_targets(&home, &manifest)?;
+            let ro_files: Vec<PathBuf> = targets
+                .into_iter()
+                .filter(|t| t.class == ResourceClass::ClassA)
+                .map(|t| t.target_path)
+                .collect();
+            let code = exec_in_ro_sandbox(&ro_files, &cmd)?;
+            std::process::exit(code);
+        }
+    }
+
+    Ok(())
+}

@@ -1,0 +1,182 @@
+use anyhow::Result;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use rust_embed::Embed;
+use serde::Deserialize;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use substrate_adapters::{inspect_magpie, run_audit, ProjectionEngine};
+use substrate_core::EnvManifest;
+use substrate_guard::GuardHandle;
+use tower_http::cors::CorsLayer;
+use tracing::info;
+
+#[derive(Embed)]
+#[folder = "../../web/dist"]
+struct WebAssets;
+
+pub struct AppState {
+    pub engine: Arc<ProjectionEngine>,
+    pub manifest_path: PathBuf,
+    pub manifest: Mutex<EnvManifest>,
+    pub guard: GuardHandle,
+}
+
+#[derive(Deserialize)]
+struct RollbackReq {
+    snapshot_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileReq {
+    profile: String,
+}
+
+pub async fn run_server(addr: SocketAddr, state: Arc<AppState>) -> Result<()> {
+    let app = Router::new()
+        .route("/api/status", get(api_status))
+        .route("/api/plan", get(api_plan))
+        .route("/api/audit", get(api_audit))
+        .route("/api/magpie", get(api_magpie))
+        .route("/api/events", get(api_events))
+        .route("/api/snapshots", get(api_snapshots))
+        .route("/api/manifest", get(api_manifest))
+        .route("/api/apply", post(api_apply))
+        .route("/api/rollback", post(api_rollback))
+        .route("/api/profile", post(api_profile))
+        .route("/ws/events", get(ws_events))
+        .fallback(static_handler)
+        .layer(CorsLayer::permissive())
+        .with_state(state);
+
+    info!("Substrate Web Console listening on http://{}", addr);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn api_status(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    match st.engine.status(&m) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn api_plan(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    match st.engine.plan(&m) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn api_audit(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    Json(run_audit(&st.engine.home, &m)).into_response()
+}
+
+async fn api_magpie(State(st): State<Arc<AppState>>) -> Response {
+    Json(inspect_magpie(&st.engine.home)).into_response()
+}
+
+async fn api_events(State(st): State<Arc<AppState>>) -> Response {
+    match st.engine.db.list_audit_events(60) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn api_snapshots(State(st): State<Arc<AppState>>) -> Response {
+    match st.engine.db.list_snapshots(25) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn api_manifest(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    Json(m).into_response()
+}
+
+async fn api_apply(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    match st.engine.apply(&m, "web_apply") {
+        Ok(r) => {
+            let _ = st.guard.reload(&st.engine.home, &m);
+            Json(r).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn api_rollback(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<RollbackReq>,
+) -> Response {
+    match st.engine.rollback(req.snapshot_id.as_deref()) {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn api_profile(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<ProfileReq>,
+) -> Response {
+    let mut m = st.manifest.lock().unwrap();
+    if !m.profiles.contains_key(&req.profile) {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("unknown profile `{}`", req.profile),
+        )
+            .into_response();
+    }
+    m.active_profile = req.profile.clone();
+    if let Err(e) = m.save(&st.manifest_path) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    let cloned = m.clone();
+    drop(m);
+    let _ = st.guard.reload(&st.engine.home, &cloned);
+    match st.engine.apply(&cloned, "profile_switch") {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn ws_events(ws: WebSocketUpgrade, State(st): State<Arc<AppState>>) -> Response {
+    ws.on_upgrade(move |socket| handle_ws(socket, st))
+}
+
+async fn handle_ws(mut socket: WebSocket, st: Arc<AppState>) {
+    let mut rx = st.guard.subscribe();
+    while let Ok(ev) = rx.recv().await {
+        if let Ok(text) = serde_json::to_string(&ev) {
+            if socket.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
+async fn static_handler(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let key = if path.is_empty() { "index.html" } else { path };
+
+    if let Some(asset) = WebAssets::get(key).or_else(|| WebAssets::get("index.html")) {
+        let mime = mime_guess::from_path(key).first_or_octet_stream();
+        (
+            [(header::CONTENT_TYPE, mime.as_ref())],
+            asset.data.into_owned(),
+        )
+            .into_response()
+    } else {
+        (StatusCode::NOT_FOUND, "Web UI bundle not found").into_response()
+    }
+}
