@@ -1,3 +1,4 @@
+use crate::hooks::lint_hooks;
 use crate::magpie::inspect_magpie;
 use crate::patcher::canonical_json_value_hash;
 use crate::skills::scan_skills;
@@ -601,22 +602,9 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
     let total_skills = skills_rep.total_enabled;
     let skill_frontmatter_tokens = skills_rep.total_frontmatter_tokens;
 
-    // 3. Check Codex hooks.json vs config.toml [hooks.state.*]
-    let codex_hooks = home.join(".codex/hooks.json");
-    let codex_cfg = home.join(".codex/config.toml");
-    if codex_hooks.exists() && codex_cfg.exists() {
-        if let Ok(cfg_raw) = fs::read_to_string(&codex_cfg) {
-            if !cfg_raw.contains("[hooks.state.") {
-                findings.push(AuditFinding {
-                    severity: Severity::Info,
-                    category: "codex_hook_trust".into(),
-                    harness: "codex".into(),
-                    path: Some(codex_hooks),
-                    message: "Codex hooks.json exists without [hooks.state.*] trusted_hash entries in config.toml".into(),
-                });
-            }
-        }
-    }
+    // 3. Static Hook & Guardrail Linter (I3-11..I3-17)
+    let hooks_rep = lint_hooks(home, manifest);
+    findings.extend(hooks_rep.findings);
 
     // 4. Context token budget estimation (exact frontmatter tokens + MCP tool ceiling check I2-09, I2-12, I2-13)
     let harnesses = ["claude", "codex", "antigravity", "pi", "omp"];

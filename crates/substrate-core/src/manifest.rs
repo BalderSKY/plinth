@@ -193,6 +193,35 @@ fn default_max_mcp_tools_warn() -> usize {
     100
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GuardrailsSpec {
+    #[serde(default = "default_true")]
+    pub block_self_modification: bool,
+    #[serde(default = "default_true")]
+    pub block_destructive_fs: bool,
+    #[serde(default = "default_true")]
+    pub block_force_push: bool,
+    #[serde(default = "default_true")]
+    pub block_secret_exfil: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_protected_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_blocked_patterns: Vec<String>,
+}
+
+impl Default for GuardrailsSpec {
+    fn default() -> Self {
+        Self {
+            block_self_modification: true,
+            block_destructive_fs: true,
+            block_force_push: true,
+            block_secret_exfil: true,
+            extra_protected_paths: Vec::new(),
+            extra_blocked_patterns: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvManifest {
     #[serde(default = "default_version")]
@@ -205,6 +234,8 @@ pub struct EnvManifest {
     pub max_mcp_tools_warn: usize,
     #[serde(default)]
     pub drift: DriftConfig,
+    #[serde(default)]
+    pub guardrails: GuardrailsSpec,
     #[serde(default)]
     pub mcp_servers: BTreeMap<String, McpServerSpec>,
     #[serde(default)]
@@ -243,6 +274,7 @@ impl Default for EnvManifest {
             max_startup_tokens: default_max_startup_tokens(),
             max_mcp_tools_warn: default_max_mcp_tools_warn(),
             drift: DriftConfig::default(),
+            guardrails: GuardrailsSpec::default(),
             mcp_servers: BTreeMap::new(),
             rules: BTreeMap::new(),
             hooks: BTreeMap::new(),

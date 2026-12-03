@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use substrate_adapters::{
-    compile_targets, import_local_manifest, inspect_magpie, run_audit, scan_skills,
-    ProjectionEngine,
+    compile_targets, evaluate_hook_stdin, generate_pretooluse_snippet, import_local_manifest,
+    inspect_magpie, lint_hooks, run_audit, scan_skills, ProjectionEngine,
 };
 use substrate_core::{EnvManifest, ResourceClass};
 use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
@@ -78,6 +79,13 @@ enum Commands {
     Web {
         #[arg(long, default_value = "127.0.0.1:4242")]
         addr: SocketAddr,
+    },
+    /// Native PreToolUse guardrail evaluator reading JSON from stdin (exits 2 when blocked, 0 when allowed)
+    HookCheck,
+    /// Audit hooks or generate a ready-to-wire PreToolUse guard snippet
+    Hooks {
+        #[arg(value_parser = ["audit", "generate-guard"])]
+        action: String,
     },
     /// Execute a command inside an unprivileged RO bind-mount sandbox (unshare -r -m)
     Exec {
@@ -389,6 +397,50 @@ async fn main() -> Result<()> {
                 guard,
             });
             run_server(addr, state).await?;
+        }
+        Commands::HookCheck => {
+            let manifest = if manifest_path.exists() {
+                EnvManifest::load(&manifest_path)?
+            } else {
+                EnvManifest::default()
+            };
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf)?;
+            let verdict = evaluate_hook_stdin(&buf, &manifest.guardrails);
+            if !verdict.allowed {
+                eprintln!(
+                    "[substrate-guardrail:{}] {}",
+                    verdict.rule.as_deref().unwrap_or("blocked"),
+                    verdict.reason.as_deref().unwrap_or("blocked by policy")
+                );
+                std::process::exit(verdict.exit_code);
+            }
+        }
+        Commands::Hooks { action } => {
+            let manifest = if manifest_path.exists() {
+                EnvManifest::load(&manifest_path)?
+            } else {
+                EnvManifest::default()
+            };
+            if action == "generate-guard" {
+                let exe = std::env::current_exe()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| "substrate".into());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&generate_pretooluse_snippet(&exe))?
+                );
+            } else {
+                let rep = lint_hooks(&home, &manifest);
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!("Hooks Audit: {} finding(s)", rep.findings.len());
+                    for f in &rep.findings {
+                        println!("  [{:?}] ({}) {}: {}", f.severity, f.category, f.harness, f.message);
+                    }
+                }
+            }
         }
         Commands::Exec { cmd } => {
             let manifest = EnvManifest::load(&manifest_path)?;

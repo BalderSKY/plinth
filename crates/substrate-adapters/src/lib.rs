@@ -1,11 +1,13 @@
 pub mod engine;
 pub mod harnesses;
+pub mod hooks;
 pub mod magpie;
 pub mod patcher;
 pub mod skills;
 
 pub use engine::ProjectionEngine;
 pub use harnesses::{compile_targets, import_local_manifest, run_audit};
+pub use hooks::{evaluate_hook_stdin, generate_pretooluse_snippet, lint_hooks, HookVerdict, HooksAuditReport};
 pub use magpie::{inspect_magpie, MagpieReport};
 pub use patcher::{
     canonical_json_key_hash, canonical_json_value_hash, canonical_toml_table_hash,

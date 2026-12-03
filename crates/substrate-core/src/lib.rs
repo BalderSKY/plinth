@@ -5,8 +5,8 @@ pub mod store;
 
 pub use manifest::{
     detect_plaintext_secret, extract_env_refs, resolve_env_refs, DriftConfig, DriftMode,
-    EnvManifest, HookSpec, McpServerSpec, McpTransport, ProfileSpec, RuleSpec, SkillsSpec,
-    ValidationIssue, ValidationReport,
+    EnvManifest, GuardrailsSpec, HookSpec, McpServerSpec, McpTransport, ProfileSpec, RuleSpec,
+    SkillsSpec, ValidationIssue, ValidationReport,
 };
 pub use model::{
     ApplyReport, AuditFinding, AuditReport, ContextBudgetReport, DriftItem, HarnessBudget,
