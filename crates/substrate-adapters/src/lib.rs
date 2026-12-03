@@ -1,3 +1,4 @@
+pub mod bundle;
 pub mod engine;
 pub mod harnesses;
 pub mod hooks;
@@ -7,6 +8,10 @@ pub mod patcher;
 pub mod skills;
 pub mod workspace;
 
+pub use bundle::{
+    export_portable_bundle, generate_lockfile, import_portable_bundle, render_codeowners,
+    render_env_template, verify_lockfile, LockVerifyReport, PortableBundle, SubstrateLockfile,
+};
 pub use engine::ProjectionEngine;
 pub use harnesses::{compile_targets, import_local_manifest, run_audit};
 pub use hooks::{evaluate_hook_stdin, generate_pretooluse_snippet, lint_hooks, HookVerdict, HooksAuditReport};

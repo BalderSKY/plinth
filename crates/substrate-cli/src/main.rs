@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use substrate_adapters::{
     check_mcp_health, compile_targets, evaluate_hook_stdin, export_claude_mcp_json,
-    generate_pretooluse_snippet, import_local_manifest, inspect_magpie, lint_hooks,
-    project_workspace_files, run_audit, scan_skills, ProjectionEngine,
+    export_portable_bundle, generate_lockfile, generate_pretooluse_snippet, import_local_manifest,
+    import_portable_bundle, inspect_magpie, lint_hooks, project_workspace_files, render_codeowners,
+    render_env_template, run_audit, scan_skills, verify_lockfile, PortableBundle,
+    ProjectionEngine, SubstrateLockfile,
 };
 use substrate_core::{EnvManifest, ResourceClass};
 use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
@@ -100,6 +102,11 @@ enum Commands {
         #[arg(long, default_value_t = 3000)]
         timeout_ms: u64,
     },
+    /// Cross-machine portable bundle, lockfile, .env.example & CODEOWNERS tools
+    Bundle {
+        #[command(subcommand)]
+        action: BundleAction,
+    },
     /// Project workspace-scoped .mcp.json, AGENTS.md, and CLAUDE.md
     Workspace {
         #[arg(long)]
@@ -119,6 +126,31 @@ enum ProfileAction {
     Resolve { dir: Option<PathBuf> },
     Diff { a: String, b: String },
     ExportMcp { name: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum BundleAction {
+    Export {
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    Import {
+        file: PathBuf,
+        #[arg(long)]
+        merge: bool,
+    },
+    Lock {
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    VerifyLock {
+        file: PathBuf,
+    },
+    EnvTemplate,
+    Codeowners {
+        #[arg(long, default_value = "@platform-ai")]
+        owner: String,
+    },
 }
 
 fn resolve_home(cli: &Cli) -> Result<PathBuf> {
@@ -533,6 +565,77 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Commands::Bundle { action } => match action {
+            BundleAction::Export { out } => {
+                let manifest = EnvManifest::load(&manifest_path)?;
+                let bundle = export_portable_bundle(&home, &manifest);
+                let json_str = serde_json::to_string_pretty(&bundle)?;
+                if let Some(p) = out {
+                    std::fs::write(&p, format!("{}\n", json_str))?;
+                    println!("Exported portable bundle to {} (sha256: {})", p.display(), &bundle.bundle_sha256[..12]);
+                } else {
+                    println!("{}", json_str);
+                }
+            }
+            BundleAction::Import { file, merge } => {
+                let raw = std::fs::read_to_string(&file)?;
+                let bundle: PortableBundle = serde_json::from_str(&raw)?;
+                let existing = manifest_path.exists().then(|| EnvManifest::load(&manifest_path)).transpose()?;
+                if !merge && manifest_path.exists() {
+                    let bak = data_dir.join(format!("env.toml.pre-import.bak"));
+                    let _ = std::fs::copy(&manifest_path, &bak);
+                }
+                let (imported, warnings) = import_portable_bundle(&home, &bundle, existing.as_ref(), merge)?;
+                imported.save(&manifest_path)?;
+                println!(
+                    "Imported bundle (merge={}) into {} ({} MCPs, {} rules)",
+                    merge,
+                    manifest_path.display(),
+                    imported.mcp_servers.len(),
+                    imported.rules.len()
+                );
+                for w in warnings {
+                    println!("  [WARN] {}", w);
+                }
+            }
+            BundleAction::Lock { out } => {
+                let manifest = EnvManifest::load(&manifest_path)?;
+                let lock = generate_lockfile(&home, &manifest);
+                let s = toml::to_string_pretty(&lock)?;
+                if let Some(p) = out {
+                    std::fs::write(&p, s)?;
+                    println!("Wrote lockfile to {}", p.display());
+                } else {
+                    println!("{}", s);
+                }
+            }
+            BundleAction::VerifyLock { file } => {
+                let manifest = EnvManifest::load(&manifest_path)?;
+                let lock: SubstrateLockfile = toml::from_str(&std::fs::read_to_string(&file)?)?;
+                let rep = verify_lockfile(&home, &manifest, &lock);
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else if rep.matches {
+                    println!("Lockfile verified: 100% match.");
+                } else {
+                    println!("Lockfile drift detected ({} diff(s)):", rep.diffs.len());
+                    for d in &rep.diffs {
+                        println!("  - {}", d);
+                    }
+                }
+                if !rep.matches {
+                    std::process::exit(1);
+                }
+            }
+            BundleAction::EnvTemplate => {
+                let manifest = EnvManifest::load(&manifest_path)?;
+                let bundle = export_portable_bundle(&home, &manifest);
+                print!("{}", render_env_template(&bundle));
+            }
+            BundleAction::Codeowners { owner } => {
+                print!("{}", render_codeowners(&owner));
+            }
+        },
         Commands::Workspace { dir } => {
             let manifest = EnvManifest::load(&manifest_path)?;
             let target = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| home.clone()));

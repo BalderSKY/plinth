@@ -10,7 +10,10 @@ use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use substrate_adapters::{check_mcp_health, inspect_magpie, lint_hooks, run_audit, scan_skills, ProjectionEngine};
+use substrate_adapters::{
+    check_mcp_health, export_portable_bundle, generate_lockfile, inspect_magpie, lint_hooks,
+    run_audit, scan_skills, ProjectionEngine,
+};
 use substrate_core::EnvManifest;
 use substrate_guard::GuardHandle;
 use tower_http::cors::CorsLayer;
@@ -51,6 +54,8 @@ pub async fn run_server(addr: SocketAddr, state: Arc<AppState>) -> Result<()> {
         .route("/api/snapshots", get(api_snapshots))
         .route("/api/manifest", get(api_manifest))
         .route("/api/profiles", get(api_profiles))
+        .route("/api/bundle/export", get(api_bundle_export))
+        .route("/api/bundle/lock", get(api_bundle_lock))
         .route("/api/apply", post(api_apply))
         .route("/api/rollback", post(api_rollback))
         .route("/api/profile", post(api_profile))
@@ -148,6 +153,16 @@ async fn api_profiles(State(st): State<Arc<AppState>>) -> Response {
         })
         .collect();
     Json(list).into_response()
+}
+
+async fn api_bundle_export(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    Json(export_portable_bundle(&st.engine.home, &m)).into_response()
+}
+
+async fn api_bundle_lock(State(st): State<Arc<AppState>>) -> Response {
+    let m = st.manifest.lock().unwrap().clone();
+    Json(generate_lockfile(&st.engine.home, &m)).into_response()
 }
 
 async fn api_apply(State(st): State<Arc<AppState>>) -> Response {
