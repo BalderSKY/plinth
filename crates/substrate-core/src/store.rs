@@ -116,4 +116,41 @@ impl CasStore {
         }
         Ok(())
     }
+
+    /// Garbage-collect unreferenced blobs from the CAS store while maintaining 0555/0444 locks (I7-11).
+    /// Returns `(removed_count, reclaimed_bytes)`.
+    pub fn gc(
+        &self,
+        referenced: &std::collections::HashSet<PathBuf>,
+        dry_run: bool,
+    ) -> Result<(usize, u64)> {
+        if !self.root.exists() {
+            return Ok((0, 0));
+        }
+        let mut candidates = Vec::new();
+        for entry in fs::read_dir(&self.root)?.flatten() {
+            let p = entry.path();
+            if p.is_file() && !referenced.contains(&p) {
+                let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                candidates.push((p, sz));
+            }
+        }
+        if candidates.is_empty() || dry_run {
+            let bytes: u64 = candidates.iter().map(|(_, s)| *s).sum();
+            return Ok((candidates.len(), bytes));
+        }
+
+        self.unlock_dir()?;
+        let mut removed = 0usize;
+        let mut bytes = 0u64;
+        for (p, sz) in candidates {
+            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o644));
+            if fs::remove_file(&p).is_ok() {
+                removed += 1;
+                bytes += sz;
+            }
+        }
+        let _ = self.lock_dir();
+        Ok((removed, bytes))
+    }
 }

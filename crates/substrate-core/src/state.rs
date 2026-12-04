@@ -152,6 +152,35 @@ impl StateDb {
         Ok(rows)
     }
 
+    /// Prune snapshots keeping at least `keep_last.max(1)` newest snapshots (I7-09, I7-10).
+    pub fn prune_snapshots(&self, keep_last: usize) -> Result<usize> {
+        let keep = keep_last.max(1) as i64;
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM snapshots ORDER BY created_at DESC LIMIT -1 OFFSET ?1",
+        )?;
+        let old_ids: Vec<String> = stmt
+            .query_map(params![keep], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for id in &old_ids {
+            conn.execute("DELETE FROM snapshot_files WHERE snapshot_id = ?1", params![id])?;
+            conn.execute("DELETE FROM snapshots WHERE id = ?1", params![id])?;
+        }
+        Ok(old_ids.len())
+    }
+
+    /// Collect all symlink targets referenced by remaining snapshots so CAS GC never deletes live history (I7-12).
+    pub fn list_all_snapshot_symlink_targets(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT symlink_target FROM snapshot_files WHERE was_symlink = 1 AND symlink_target IS NOT NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn latest_snapshot_id(&self) -> Result<Option<String>> {
         Ok(self.list_snapshots(1)?.into_iter().next().map(|s| s.id))
     }

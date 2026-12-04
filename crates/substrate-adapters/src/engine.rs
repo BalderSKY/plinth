@@ -4,8 +4,9 @@ use crate::patcher::{
 };
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,30 @@ use substrate_core::{
     StatusReport,
 };
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotDiffEntry {
+    pub target_path: String,
+    pub status: String, // unchanged | modified | missing | created_since
+    pub snapshot_sha: Option<String>,
+    pub current_sha: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GcReport {
+    pub dry_run: bool,
+    pub pruned_snapshots: usize,
+    pub removed_blobs: usize,
+    pub reclaimed_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SalvageCandidate {
+    pub source: String,
+    pub path: PathBuf,
+    pub valid_syntax: bool,
+    pub bytes: usize,
+}
 
 pub struct ProjectionEngine {
     pub home: PathBuf,
@@ -407,6 +432,17 @@ impl ProjectionEngine {
     }
 
     pub fn rollback(&self, snapshot_id: Option<&str>) -> Result<RollbackReport> {
+        self.rollback_filtered(snapshot_id, None, None, false)
+    }
+
+    /// Selective + dry-run + pre-rollback safety snapshot rollback (I7-03..I7-06).
+    pub fn rollback_filtered(
+        &self,
+        snapshot_id: Option<&str>,
+        harness_filter: Option<&str>,
+        path_filter: Option<&Path>,
+        dry_run: bool,
+    ) -> Result<RollbackReport> {
         let id = match snapshot_id {
             Some(s) => s.to_string(),
             None => self
@@ -414,7 +450,39 @@ impl ProjectionEngine {
                 .latest_snapshot_id()?
                 .ok_or_else(|| anyhow!("no snapshots found to rollback"))?,
         };
-        let files = self.db.get_snapshot_files(&id)?;
+        let mut files = self.db.get_snapshot_files(&id)?;
+        if let Some(h) = harness_filter {
+            let managed = self.db.list_managed_resources()?;
+            let allowed_paths: HashSet<String> = managed
+                .into_iter()
+                .filter(|r| r.harness == h)
+                .map(|r| r.target_path)
+                .collect();
+            files.retain(|f| allowed_paths.contains(&f.target_path));
+        }
+        if let Some(pf) = path_filter {
+            let ps = pf.to_string_lossy().to_string();
+            files.retain(|f| f.target_path == ps);
+        }
+
+        if dry_run {
+            return Ok(RollbackReport {
+                snapshot_id: id,
+                restored_files: files.len(),
+            });
+        }
+
+        // I7-03: Pre-rollback safety snapshot so rollback itself can be undone
+        if !files.is_empty() {
+            let safety_id = format!("pre-rb-{}", Utc::now().format("%Y%m%dT%H%M%S%3f"));
+            let _ = self.db.create_snapshot(&safety_id, &format!("pre_rollback:{}", id), "rollback");
+            for f in &files {
+                if let Ok(row) = self.snapshot_file(Path::new(&f.target_path)) {
+                    let _ = self.db.record_snapshot_file(&safety_id, &row);
+                }
+            }
+        }
+
         let mut restored = 0usize;
         for f in files {
             let p = PathBuf::from(&f.target_path);
@@ -448,11 +516,153 @@ impl ProjectionEngine {
             }
             restored += 1;
         }
-        self.db.log_audit("rollback", "all", &id, &format!("restored {} file(s)", restored), 0.0, false)?;
+        self.db.log_audit(
+            "rollback",
+            harness_filter.unwrap_or("all"),
+            &id,
+            &format!("restored {} file(s)", restored),
+            0.0,
+            false,
+        )?;
         Ok(RollbackReport {
             snapshot_id: id,
             restored_files: restored,
         })
+    }
+
+    /// Manual verified snapshot creation rejecting corrupted JSON/TOML files (I7-01, I7-02).
+    pub fn create_manual_snapshot(&self, manifest: &EnvManifest, reason: &str, verify_syntax: bool) -> Result<String> {
+        let targets = compile_targets(&self.home, manifest)?;
+        if verify_syntax {
+            for t in &targets {
+                if t.target_path.exists() {
+                    let raw = fs::read_to_string(&t.target_path)?;
+                    if t.ext == "json" && serde_json::from_str::<Value>(&raw).is_err() {
+                        return Err(anyhow!(
+                            "refusing verified snapshot: {} contains malformed JSON",
+                            t.target_path.display()
+                        ));
+                    }
+                    if t.ext == "toml" && toml::from_str::<toml::Value>(&raw).is_err() {
+                        return Err(anyhow!(
+                            "refusing verified snapshot: {} contains malformed TOML",
+                            t.target_path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        let snap_id = format!("manual-{}", Utc::now().format("%Y%m%dT%H%M%S%3f"));
+        self.db.create_snapshot(&snap_id, reason, &manifest.sha256())?;
+        for t in &targets {
+            let row = self.snapshot_file(&t.target_path)?;
+            self.db.record_snapshot_file(&snap_id, &row)?;
+        }
+        Ok(snap_id)
+    }
+
+    /// Compare a snapshot against the current live filesystem (I7-07).
+    pub fn snapshot_diff(&self, snapshot_id: &str) -> Result<Vec<SnapshotDiffEntry>> {
+        let files = self.db.get_snapshot_files(snapshot_id)?;
+        let mut out = Vec::new();
+        for f in files {
+            let p = Path::new(&f.target_path);
+            let cur_sha = if p.exists() {
+                fs::read(p).ok().map(|b| CasStore::sha256_bytes(&b))
+            } else {
+                None
+            };
+            let status = match (f.existed, &f.sha256, &cur_sha) {
+                (false, _, None) => "unchanged",
+                (false, _, Some(_)) => "created_since",
+                (true, _, None) => "missing",
+                (true, Some(s), Some(c)) if s == c => "unchanged",
+                _ => "modified",
+            };
+            out.push(SnapshotDiffEntry {
+                target_path: f.target_path,
+                status: status.into(),
+                snapshot_sha: f.sha256,
+                current_sha: cur_sha,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Prune old snapshots + safe CAS store garbage collection (I7-09..I7-12).
+    pub fn gc(&self, keep_snapshots: usize, dry_run: bool) -> Result<GcReport> {
+        let pruned_snapshots = if dry_run {
+            let total = self.db.list_snapshots(10_000)?.len();
+            total.saturating_sub(keep_snapshots.max(1))
+        } else {
+            self.db.prune_snapshots(keep_snapshots)?
+        };
+
+        let mut referenced = HashSet::new();
+        for r in self.db.list_managed_resources()? {
+            if let Some(sp) = r.store_path {
+                referenced.insert(PathBuf::from(sp));
+            }
+        }
+        for sp in self.db.list_all_snapshot_symlink_targets()? {
+            referenced.insert(PathBuf::from(sp));
+        }
+
+        let (removed_blobs, reclaimed_bytes) = self.store.gc(&referenced, dry_run)?;
+        Ok(GcReport {
+            dry_run,
+            pruned_snapshots,
+            removed_blobs,
+            reclaimed_bytes,
+        })
+    }
+
+    /// Scan `~/.claude/backups/` for newest syntactically valid `~/.claude.json` salvage candidates (I7-13).
+    pub fn salvage_candidates(&self) -> Vec<SalvageCandidate> {
+        let mut cands = Vec::new();
+        let backup_dir = self.home.join(".claude/backups");
+        if let Ok(rd) = fs::read_dir(&backup_dir) {
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));
+            for e in entries {
+                let p = e.path();
+                if p.is_file() && e.file_name().to_string_lossy().contains(".claude.json") {
+                    if let Ok(raw) = fs::read_to_string(&p) {
+                        let valid = raw.len() > 2 && serde_json::from_str::<Value>(&raw).is_ok();
+                        cands.push(SalvageCandidate {
+                            source: "claude_backups".into(),
+                            path: p,
+                            valid_syntax: valid,
+                            bytes: raw.len(),
+                        });
+                    }
+                }
+            }
+        }
+        cands
+    }
+
+    /// Atomically salvage a corrupted `~/.claude.json` from the newest valid backup (I7-14).
+    pub fn salvage_claude_json(&self) -> Result<PathBuf> {
+        let best = self
+            .salvage_candidates()
+            .into_iter()
+            .find(|c| c.valid_syntax)
+            .ok_or_else(|| anyhow!("no syntactically valid ~/.claude.json backup found"))?;
+        let bytes = fs::read(&best.path)?;
+        let dst = self.home.join(".claude.json");
+        let tmp = self.home.join(format!(".claude.json.salvage-{}.tmp", Uuid::new_v4()));
+        fs::write(&tmp, &bytes)?;
+        fs::rename(&tmp, &dst)?;
+        self.db.log_audit(
+            "salvage",
+            "claude",
+            &dst.to_string_lossy(),
+            &format!("salvaged from {}", best.path.display()),
+            0.0,
+            true,
+        )?;
+        Ok(best.path)
     }
 
     pub fn status(&self, manifest: &EnvManifest) -> Result<StatusReport> {

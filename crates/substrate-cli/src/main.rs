@@ -5,11 +5,12 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use substrate_adapters::{
-    check_mcp_health, compile_targets, evaluate_hook_stdin, export_claude_mcp_json,
-    export_portable_bundle, generate_lockfile, generate_pretooluse_snippet, import_local_manifest,
-    import_portable_bundle, inspect_magpie, lint_hooks, project_workspace_files, render_codeowners,
-    render_env_template, run_audit, scan_skills, verify_lockfile, PortableBundle,
-    ProjectionEngine, SubstrateLockfile,
+    check_mcp_health, clean_stale_pid_file, compile_targets, evaluate_hook_stdin,
+    export_claude_mcp_json, export_portable_bundle, generate_lockfile,
+    generate_pretooluse_snippet, import_local_manifest, import_portable_bundle, inspect_magpie,
+    lint_hooks, project_workspace_files, render_codeowners, render_env_template, render_shell_hook,
+    render_systemd_user_unit, run_audit, run_doctor, scan_skills, verify_lockfile, DaemonPidFile,
+    PortableBundle, ProjectionEngine, SubstrateLockfile,
 };
 use substrate_core::{EnvManifest, ResourceClass};
 use substrate_guard::{exec_in_ro_sandbox, start_drift_guard};
@@ -57,10 +58,33 @@ enum Commands {
     Status,
     /// Show drifted targets only
     Diff,
-    /// Restore exact pre-apply byte snapshot
+    /// Restore exact pre-apply byte snapshot (supports selective --harness/--path & --dry-run)
     Rollback {
         /// Snapshot ID (defaults to latest)
         snapshot_id: Option<String>,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        path: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Manage snapshots (list, create, diff, prune)
+    Snapshot {
+        #[command(subcommand)]
+        action: SnapshotAction,
+    },
+    /// Prune old snapshots and garbage-collect unreferenced CAS store blobs
+    Gc {
+        #[arg(long, default_value_t = 10)]
+        keep_snapshots: usize,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Scan ~/.claude/backups for newest valid ~/.claude.json and optionally restore it
+    Salvage {
+        #[arg(long)]
+        apply: bool,
     },
     /// Run environment health audit (magpie overlap, broken skills, hooks trust, token budget)
     Audit,
@@ -73,15 +97,28 @@ enum Commands {
         #[arg(long)]
         security: bool,
     },
+    /// Run comprehensive self-diagnostic (manifest, CAS store lock, SQLite, daemon PID, WSL2, harnesses)
+    Doctor,
+    /// Generate systemd --user unit or shell auto-profile wrapper
+    Service {
+        #[arg(value_parser = ["systemd", "shell-hook"])]
+        kind: String,
+        #[arg(long, default_value = "127.0.0.1:4242")]
+        addr: String,
+    },
     /// Run background inotify drift guard + embedded React Web Console
     Daemon {
         #[arg(long, default_value = "127.0.0.1:4242")]
         addr: SocketAddr,
+        #[arg(long)]
+        auto_port: bool,
     },
     /// Alias for `daemon`
     Web {
         #[arg(long, default_value = "127.0.0.1:4242")]
         addr: SocketAddr,
+        #[arg(long)]
+        auto_port: bool,
     },
     /// Native PreToolUse guardrail evaluator reading JSON from stdin (exits 2 when blocked, 0 when allowed)
     HookCheck,
@@ -126,6 +163,22 @@ enum ProfileAction {
     Resolve { dir: Option<PathBuf> },
     Diff { a: String, b: String },
     ExportMcp { name: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum SnapshotAction {
+    List,
+    Create {
+        #[arg(long, default_value = "manual")]
+        reason: String,
+    },
+    Diff {
+        id: String,
+    },
+    Prune {
+        #[arg(long, default_value_t = 10)]
+        keep: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -353,16 +406,99 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Commands::Rollback { snapshot_id } => {
+        Commands::Rollback {
+            snapshot_id,
+            harness,
+            path,
+            dry_run,
+        } => {
             let engine = ProjectionEngine::new(home, &data_dir)?;
-            let report = engine.rollback(snapshot_id.as_deref())?;
+            let report = engine.rollback_filtered(
+                snapshot_id.as_deref(),
+                harness.as_deref(),
+                path.as_deref(),
+                dry_run,
+            )?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 println!(
-                    "Rolled back snapshot {} ({} file(s) restored)",
-                    report.snapshot_id, report.restored_files
+                    "{} snapshot {} ({} file(s))",
+                    if dry_run { "Dry-run rollback" } else { "Rolled back" },
+                    report.snapshot_id,
+                    report.restored_files
                 );
+            }
+        }
+        Commands::Snapshot { action } => {
+            let engine = ProjectionEngine::new(home.clone(), &data_dir)?;
+            match action {
+                SnapshotAction::List => {
+                    let list = engine.db.list_snapshots(50)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else {
+                        for s in list {
+                            println!("  {}  {}  [{}]", s.id, s.created_at, s.reason);
+                        }
+                    }
+                }
+                SnapshotAction::Create { reason } => {
+                    let manifest = EnvManifest::load(&manifest_path)?;
+                    let id = engine.create_manual_snapshot(&manifest, &reason, true)?;
+                    println!("Created verified snapshot {}", id);
+                }
+                SnapshotAction::Diff { id } => {
+                    let diffs = engine.snapshot_diff(&id)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&diffs)?);
+                    } else {
+                        for d in diffs {
+                            println!("  [{}] {}", d.status, d.target_path);
+                        }
+                    }
+                }
+                SnapshotAction::Prune { keep } => {
+                    let removed = engine.db.prune_snapshots(keep)?;
+                    println!("Pruned {} old snapshot(s) (kept at least {})", removed, keep.max(1));
+                }
+            }
+        }
+        Commands::Gc {
+            keep_snapshots,
+            dry_run,
+        } => {
+            let engine = ProjectionEngine::new(home, &data_dir)?;
+            let rep = engine.gc(keep_snapshots, dry_run)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "GC (dry_run={}): pruned {} snapshot(s), removed {} unreferenced CAS blob(s) ({} bytes)",
+                    rep.dry_run, rep.pruned_snapshots, rep.removed_blobs, rep.reclaimed_bytes
+                );
+            }
+        }
+        Commands::Salvage { apply } => {
+            let engine = ProjectionEngine::new(home, &data_dir)?;
+            if apply {
+                let src = engine.salvage_claude_json()?;
+                println!("Salvaged ~/.claude.json from {}", src.display());
+            } else {
+                let cands = engine.salvage_candidates();
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&cands)?);
+                } else {
+                    println!("Found {} salvage candidate(s):", cands.len());
+                    for c in cands {
+                        println!(
+                            "  [{}] {} ({}B)",
+                            if c.valid_syntax { "VALID  " } else { "CORRUPT" },
+                            c.path.display(),
+                            c.bytes
+                        );
+                    }
+                }
             }
         }
         Commands::Audit => {
@@ -439,7 +575,36 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Commands::Daemon { addr } | Commands::Web { addr } => {
+        Commands::Doctor => {
+            let rep = run_doctor(&home, &data_dir);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Substrate Doctor: {} (wsl2={})",
+                    if rep.healthy { "HEALTHY" } else { "ISSUES FOUND" },
+                    rep.is_wsl2
+                );
+                for c in &rep.checks {
+                    println!("  [{:?}] {:16} {}", c.status, c.name, c.detail);
+                }
+            }
+            if !rep.healthy {
+                std::process::exit(1);
+            }
+        }
+        Commands::Service { kind, addr } => {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| "substrate".into());
+            if kind == "systemd" {
+                print!("{}", render_systemd_user_unit(&exe, &addr));
+            } else {
+                print!("{}", render_shell_hook(&exe));
+            }
+        }
+        Commands::Daemon { addr, auto_port } | Commands::Web { addr, auto_port } => {
+            clean_stale_pid_file(&data_dir);
             let manifest = if manifest_path.exists() {
                 EnvManifest::load(&manifest_path)?
             } else {
@@ -447,6 +612,7 @@ async fn main() -> Result<()> {
                 m.save(&manifest_path)?;
                 m
             };
+            let _ = DaemonPidFile::write(&data_dir, &addr.to_string());
             let engine = Arc::new(ProjectionEngine::new(home, &data_dir)?);
             let guard = start_drift_guard(engine.clone(), manifest.clone())?;
             let state = Arc::new(AppState {
@@ -455,7 +621,9 @@ async fn main() -> Result<()> {
                 manifest: Mutex::new(manifest),
                 guard,
             });
-            run_server(addr, state).await?;
+            let res = run_server(addr, auto_port, state).await;
+            let _ = std::fs::remove_file(data_dir.join("daemon.pid"));
+            res?;
         }
         Commands::HookCheck => {
             let manifest = if manifest_path.exists() {

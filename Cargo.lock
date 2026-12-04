@@ -1285,6 +1285,7 @@ name = "substrate-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
  "hex",
  "serde_json",
@@ -1344,6 +1345,7 @@ dependencies = [
  "substrate-core",
  "substrate-guard",
  "tokio",
+ "toml",
  "tower-http",
  "tracing",
 ]

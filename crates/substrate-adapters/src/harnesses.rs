@@ -542,6 +542,17 @@ pub fn run_audit(home: &Path, manifest: &EnvManifest) -> AuditReport {
         }
     }
 
+    // I8-17: Warn if home/target paths are on WSL2 /mnt/ (9p mount drops inotify events)
+    if home.to_string_lossy().starts_with("/mnt/") && manifest.drift.reconcile_interval_secs.is_none() {
+        findings.push(AuditFinding {
+            severity: Severity::Warn,
+            category: "wsl2_mnt_inotify".into(),
+            harness: "guard".into(),
+            path: Some(home.to_path_buf()),
+            message: "Home path is on /mnt/ (WSL2 9p mount drops inotify events); set `drift.reconcile_interval_secs = 5`".into(),
+        });
+    }
+
     // 1. Check magpie library overlap
     let magpie = inspect_magpie(home);
     for w in magpie.library_overlap_warnings {

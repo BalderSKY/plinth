@@ -4,11 +4,11 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use substrate_adapters::{compile_targets, ProjectionEngine};
-use substrate_core::{DriftMode, EnvManifest, ProjectedTarget};
+use substrate_core::{DriftConfig, DriftMode, EnvManifest, ProjectedTarget};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
@@ -23,11 +23,31 @@ pub struct GuardEvent {
     pub healed: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuardStatus {
+    pub paused: bool,
+    pub pause_remaining_secs: Option<u64>,
+    pub total_heals: usize,
+    pub total_alerts: usize,
+    pub watched_targets: usize,
+    pub tripped_breakers: Vec<String>,
+}
+
+struct PauseState {
+    paused: bool,
+    until: Option<Instant>,
+}
+
 pub struct GuardHandle {
     running: Arc<AtomicBool>,
     pub events_tx: broadcast::Sender<GuardEvent>,
     targets: Arc<Mutex<Vec<ProjectedTarget>>>,
-    mode: Arc<Mutex<DriftMode>>,
+    drift_cfg: Arc<Mutex<DriftConfig>>,
+    pause_state: Arc<Mutex<PauseState>>,
+    tripped_breakers: Arc<Mutex<HashSet<PathBuf>>>,
+    total_heals: Arc<AtomicUsize>,
+    total_alerts: Arc<AtomicUsize>,
+    engine: Arc<ProjectionEngine>,
 }
 
 impl GuardHandle {
@@ -38,8 +58,109 @@ impl GuardHandle {
     pub fn reload(&self, home: &std::path::Path, manifest: &EnvManifest) -> Result<()> {
         let compiled = compile_targets(home, manifest)?;
         *self.targets.lock().unwrap() = compiled;
-        *self.mode.lock().unwrap() = manifest.drift.mode.clone();
+        *self.drift_cfg.lock().unwrap() = manifest.drift.clone();
         Ok(())
+    }
+
+    /// Pause remediation (maintenance window), optionally auto-resuming after `duration` (I8-07, I8-08).
+    pub fn pause(&self, duration: Option<Duration>) {
+        let mut ps = self.pause_state.lock().unwrap();
+        ps.paused = true;
+        ps.until = duration.map(|d| Instant::now() + d);
+        let detail = match duration {
+            Some(d) => format!("Guard paused for {}s maintenance window", d.as_secs()),
+            None => "Guard paused indefinitely (maintenance window)".into(),
+        };
+        let ev = GuardEvent {
+            ts: Utc::now().to_rfc3339(),
+            event_type: "guard_paused".into(),
+            harness: "guard".into(),
+            target_path: "*".into(),
+            detail: detail.clone(),
+            latency_ms: 0.0,
+            healed: false,
+        };
+        let _ = self.engine.db.log_audit("guard_paused", "guard", "*", &detail, 0.0, false);
+        let _ = self.events_tx.send(ev);
+    }
+
+    /// Immediately resume remediation (I8-09).
+    pub fn resume(&self) {
+        let mut ps = self.pause_state.lock().unwrap();
+        ps.paused = false;
+        ps.until = None;
+        let ev = GuardEvent {
+            ts: Utc::now().to_rfc3339(),
+            event_type: "guard_resumed".into(),
+            harness: "guard".into(),
+            target_path: "*".into(),
+            detail: "Guard resumed".into(),
+            latency_ms: 0.0,
+            healed: false,
+        };
+        let _ = self.engine.db.log_audit("guard_resumed", "guard", "*", "Guard resumed", 0.0, false);
+        let _ = self.events_tx.send(ev);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        let mut ps = self.pause_state.lock().unwrap();
+        if ps.paused {
+            if let Some(until) = ps.until {
+                if Instant::now() >= until {
+                    ps.paused = false;
+                    ps.until = None;
+                    return false;
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Clear all tripped oscillation circuit breakers (I8-11).
+    pub fn reset_breakers(&self) -> usize {
+        let mut tb = self.tripped_breakers.lock().unwrap();
+        let count = tb.len();
+        tb.clear();
+        let detail = format!("Cleared {} tripped circuit breaker(s)", count);
+        let ev = GuardEvent {
+            ts: Utc::now().to_rfc3339(),
+            event_type: "breakers_reset".into(),
+            harness: "guard".into(),
+            target_path: "*".into(),
+            detail: detail.clone(),
+            latency_ms: 0.0,
+            healed: false,
+        };
+        let _ = self.engine.db.log_audit("breakers_reset", "guard", "*", &detail, 0.0, false);
+        let _ = self.events_tx.send(ev);
+        count
+    }
+
+    pub fn status(&self) -> GuardStatus {
+        let paused = self.is_paused();
+        let pause_remaining_secs = {
+            let ps = self.pause_state.lock().unwrap();
+            ps.until.and_then(|u| {
+                let now = Instant::now();
+                (u > now).then(|| (u - now).as_secs())
+            })
+        };
+        let tripped_breakers = self
+            .tripped_breakers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        GuardStatus {
+            paused,
+            pause_remaining_secs,
+            total_heals: self.total_heals.load(Ordering::SeqCst),
+            total_alerts: self.total_alerts.load(Ordering::SeqCst),
+            watched_targets: self.targets.lock().unwrap().len(),
+            tripped_breakers,
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<GuardEvent> {
@@ -47,11 +168,6 @@ impl GuardHandle {
     }
 }
 
-/// Start the real-time `inotify` drift guard watching all managed target parent dirs + CAS store dir.
-/// Features:
-/// - Sub-2ms Class A (symlink_ro + store integrity) and Class B (field-level subtree) auto-heal
-/// - Self-write debounce window (prevents reacting to our own atomic rename)
-/// - Per-target oscillation circuit breaker (halts infinite heal loop if another control plane fights us)
 pub fn start_drift_guard(
     engine: Arc<ProjectionEngine>,
     manifest: EnvManifest,
@@ -60,18 +176,25 @@ pub fn start_drift_guard(
     let (events_tx, _) = broadcast::channel::<GuardEvent>(256);
     let running = Arc::new(AtomicBool::new(true));
     let targets = Arc::new(Mutex::new(compiled.clone()));
-    let mode = Arc::new(Mutex::new(manifest.drift.mode.clone()));
-
-    let max_heals = manifest.drift.circuit_breaker_max_heals.max(1);
-    let cb_window = Duration::from_secs(manifest.drift.circuit_breaker_window_secs.max(1));
+    let drift_cfg = Arc::new(Mutex::new(manifest.drift.clone()));
+    let pause_state = Arc::new(Mutex::new(PauseState {
+        paused: false,
+        until: None,
+    }));
+    let tripped_breakers = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+    let total_heals = Arc::new(AtomicUsize::new(0));
+    let total_alerts = Arc::new(AtomicUsize::new(0));
 
     let running_bg = running.clone();
     let targets_bg = targets.clone();
-    let mode_bg = mode.clone();
+    let drift_cfg_bg = drift_cfg.clone();
+    let pause_bg = pause_state.clone();
+    let tripped_bg = tripped_breakers.clone();
+    let heals_bg = total_heals.clone();
+    let alerts_bg = total_alerts.clone();
     let tx_bg = events_tx.clone();
     let engine_bg = engine.clone();
 
-    // Collect watch directories: parent dir of every managed target + CAS store dir
     let mut watch_dirs: HashSet<PathBuf> = HashSet::new();
     watch_dirs.insert(engine.store.root().to_path_buf());
     for t in &compiled {
@@ -82,11 +205,10 @@ pub fn start_drift_guard(
     }
 
     let (notify_tx, notify_rx) = std::sync::mpsc::channel::<notify::Result<Event>>();
-    let mut watcher: RecommendedWatcher =
-        notify::recommended_watcher(move |res| {
-            let _ = notify_tx.send(res);
-        })
-        .context("failed to initialize notify watcher")?;
+    let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |res| {
+        let _ = notify_tx.send(res);
+    })
+    .context("failed to initialize notify watcher")?;
 
     for d in &watch_dirs {
         if d.exists() {
@@ -100,136 +222,179 @@ pub fn start_drift_guard(
             let _keep_watcher_alive = watcher;
             let mut last_self_write: HashMap<PathBuf, Instant> = HashMap::new();
             let mut heal_history: HashMap<PathBuf, VecDeque<Instant>> = HashMap::new();
-            let mut tripped_breakers: HashSet<PathBuf> = HashSet::new();
-            let debounce = Duration::from_millis(25);
+            let mut last_reconcile = Instant::now();
 
             while running_bg.load(Ordering::SeqCst) {
-                match notify_rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(Ok(_ev)) => {
-                        // Drain any queued burst events so we inspect once cleanly
+                let got_event = match notify_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Ok(_)) => {
                         while notify_rx.try_recv().is_ok() {}
-                        let snapshot_targets = targets_bg.lock().unwrap().clone();
-                        let cur_mode = mode_bg.lock().unwrap().clone();
+                        true
+                    }
+                    Ok(Err(e)) => {
+                        warn!("notify error: {}", e);
+                        false
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                };
 
-                        for t in &snapshot_targets {
-                            if let Some(ts) = last_self_write.get(&t.target_path) {
-                                if ts.elapsed() < debounce {
-                                    continue;
-                                }
-                            }
-                            if tripped_breakers.contains(&t.target_path) {
+                let cfg = drift_cfg_bg.lock().unwrap().clone();
+                let periodic_due = cfg
+                    .reconcile_interval_secs
+                    .map(|secs| last_reconcile.elapsed() >= Duration::from_secs(secs.max(1)))
+                    .unwrap_or(false);
+
+                if !got_event && !periodic_due {
+                    continue;
+                }
+                if periodic_due {
+                    last_reconcile = Instant::now();
+                }
+
+                // Check maintenance pause window (with auto-expiry I8-08)
+                {
+                    let mut ps = pause_bg.lock().unwrap();
+                    if ps.paused {
+                        if let Some(until) = ps.until {
+                            if Instant::now() >= until {
+                                ps.paused = false;
+                                ps.until = None;
+                            } else {
                                 continue;
                             }
-
-                            let t0 = Instant::now();
-                            let (intact, _actual, detail, _) = engine_bg.inspect_target(t);
-                            if intact {
-                                continue;
-                            }
-
-                            if cur_mode == DriftMode::AlertOnly {
-                                let ev = GuardEvent {
-                                    ts: Utc::now().to_rfc3339(),
-                                    event_type: "drift_detected".into(),
-                                    harness: t.harness.clone(),
-                                    target_path: t.target_path.to_string_lossy().to_string(),
-                                    detail,
-                                    latency_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                                    healed: false,
-                                };
-                                let _ = engine_bg.db.log_audit(
-                                    &ev.event_type,
-                                    &ev.harness,
-                                    &ev.target_path,
-                                    &ev.detail,
-                                    ev.latency_ms,
-                                    false,
-                                );
-                                let _ = tx_bg.send(ev);
-                                continue;
-                            }
-
-                            // Circuit breaker check
-                            let hist = heal_history.entry(t.target_path.clone()).or_default();
-                            let now = Instant::now();
-                            while let Some(&front) = hist.front() {
-                                if now.duration_since(front) > cb_window {
-                                    hist.pop_front();
-                                } else {
-                                    break;
-                                }
-                            }
-                            if hist.len() >= max_heals {
-                                tripped_breakers.insert(t.target_path.clone());
-                                let msg = format!(
-                                    "Oscillation circuit breaker tripped ({} heals in {}s) — possible external control-plane conflict",
-                                    max_heals,
-                                    cb_window.as_secs()
-                                );
-                                warn!("{}: {}", t.target_path.display(), msg);
-                                let ev = GuardEvent {
-                                    ts: Utc::now().to_rfc3339(),
-                                    event_type: "circuit_breaker".into(),
-                                    harness: t.harness.clone(),
-                                    target_path: t.target_path.to_string_lossy().to_string(),
-                                    detail: msg,
-                                    latency_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                                    healed: false,
-                                };
-                                let _ = engine_bg.db.log_audit(
-                                    &ev.event_type,
-                                    &ev.harness,
-                                    &ev.target_path,
-                                    &ev.detail,
-                                    ev.latency_ms,
-                                    false,
-                                );
-                                let _ = tx_bg.send(ev);
-                                continue;
-                            }
-
-                            // Auto-heal!
-                            last_self_write.insert(t.target_path.clone(), Instant::now());
-                            match engine_bg.project_one(t) {
-                                Ok((true, _)) => {
-                                    hist.push_back(Instant::now());
-                                    let lat_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                                    info!(
-                                        "healed {} ({}) in {:.2}ms: {}",
-                                        t.target_path.display(),
-                                        t.harness,
-                                        lat_ms,
-                                        detail
-                                    );
-                                    let ev = GuardEvent {
-                                        ts: Utc::now().to_rfc3339(),
-                                        event_type: "drift_healed".into(),
-                                        harness: t.harness.clone(),
-                                        target_path: t.target_path.to_string_lossy().to_string(),
-                                        detail,
-                                        latency_ms: lat_ms,
-                                        healed: true,
-                                    };
-                                    let _ = engine_bg.db.log_audit(
-                                        &ev.event_type,
-                                        &ev.harness,
-                                        &ev.target_path,
-                                        &ev.detail,
-                                        lat_ms,
-                                        true,
-                                    );
-                                    let _ = tx_bg.send(ev);
-                                }
-                                Ok((false, _)) => {}
-                                Err(e) => {
-                                    warn!("failed to heal {}: {}", t.target_path.display(), e);
-                                }
-                            }
+                        } else {
+                            continue;
                         }
                     }
-                    Ok(Err(e)) => warn!("notify error: {}", e),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+
+                let debounce = Duration::from_millis(cfg.debounce_ms);
+                let max_heals = cfg.circuit_breaker_max_heals.max(1);
+                let cb_window = Duration::from_secs(cfg.circuit_breaker_window_secs.max(1));
+                let snapshot_targets = targets_bg.lock().unwrap().clone();
+
+                for t in &snapshot_targets {
+                    if let Some(ts) = last_self_write.get(&t.target_path) {
+                        if ts.elapsed() < debounce {
+                            continue;
+                        }
+                    }
+                    if tripped_bg.lock().unwrap().contains(&t.target_path) {
+                        continue;
+                    }
+
+                    let target_str = t.target_path.to_string_lossy().to_string();
+                    // I8-04: Tiered policy resolution (allowlist -> per_path -> per_harness -> global)
+                    let Some(eff_mode) = cfg.effective_mode(&t.harness, &target_str) else {
+                        continue; // Allowlisted / exempt
+                    };
+
+                    let t0 = Instant::now();
+                    let (intact, _actual, detail, _) = engine_bg.inspect_target(t);
+                    if intact {
+                        continue;
+                    }
+
+                    if eff_mode == DriftMode::AlertOnly {
+                        alerts_bg.fetch_add(1, Ordering::SeqCst);
+                        let ev = GuardEvent {
+                            ts: Utc::now().to_rfc3339(),
+                            event_type: "drift_detected".into(),
+                            harness: t.harness.clone(),
+                            target_path: target_str,
+                            detail,
+                            latency_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                            healed: false,
+                        };
+                        let _ = engine_bg.db.log_audit(
+                            &ev.event_type,
+                            &ev.harness,
+                            &ev.target_path,
+                            &ev.detail,
+                            ev.latency_ms,
+                            false,
+                        );
+                        let _ = tx_bg.send(ev);
+                        continue;
+                    }
+
+                    // Circuit breaker check
+                    let hist = heal_history.entry(t.target_path.clone()).or_default();
+                    let now = Instant::now();
+                    while let Some(&front) = hist.front() {
+                        if now.duration_since(front) > cb_window {
+                            hist.pop_front();
+                        } else {
+                            break;
+                        }
+                    }
+                    if hist.len() >= max_heals {
+                        tripped_bg.lock().unwrap().insert(t.target_path.clone());
+                        let msg = format!(
+                            "Oscillation circuit breaker tripped ({} heals in {}s)",
+                            max_heals,
+                            cb_window.as_secs()
+                        );
+                        warn!("{}: {}", t.target_path.display(), msg);
+                        let ev = GuardEvent {
+                            ts: Utc::now().to_rfc3339(),
+                            event_type: "circuit_breaker".into(),
+                            harness: t.harness.clone(),
+                            target_path: target_str,
+                            detail: msg,
+                            latency_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                            healed: false,
+                        };
+                        let _ = engine_bg.db.log_audit(
+                            &ev.event_type,
+                            &ev.harness,
+                            &ev.target_path,
+                            &ev.detail,
+                            ev.latency_ms,
+                            false,
+                        );
+                        let _ = tx_bg.send(ev);
+                        continue;
+                    }
+
+                    // Auto-heal!
+                    last_self_write.insert(t.target_path.clone(), Instant::now());
+                    match engine_bg.project_one(t) {
+                        Ok((true, _)) => {
+                            hist.push_back(Instant::now());
+                            heals_bg.fetch_add(1, Ordering::SeqCst);
+                            let lat_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                            info!(
+                                "healed {} ({}) in {:.2}ms: {}",
+                                t.target_path.display(),
+                                t.harness,
+                                lat_ms,
+                                detail
+                            );
+                            let ev = GuardEvent {
+                                ts: Utc::now().to_rfc3339(),
+                                event_type: "drift_healed".into(),
+                                harness: t.harness.clone(),
+                                target_path: target_str,
+                                detail,
+                                latency_ms: lat_ms,
+                                healed: true,
+                            };
+                            let _ = engine_bg.db.log_audit(
+                                &ev.event_type,
+                                &ev.harness,
+                                &ev.target_path,
+                                &ev.detail,
+                                lat_ms,
+                                true,
+                            );
+                            let _ = tx_bg.send(ev);
+                        }
+                        Ok((false, _)) => {}
+                        Err(e) => {
+                            warn!("failed to heal {}: {}", t.target_path.display(), e);
+                        }
+                    }
                 }
             }
         })?;
@@ -238,6 +403,11 @@ pub fn start_drift_guard(
         running,
         events_tx,
         targets,
-        mode,
+        drift_cfg,
+        pause_state,
+        tripped_breakers,
+        total_heals,
+        total_alerts,
+        engine,
     })
 }

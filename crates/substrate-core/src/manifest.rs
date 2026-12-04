@@ -24,6 +24,16 @@ pub struct DriftConfig {
     pub circuit_breaker_max_heals: usize,
     #[serde(default = "default_cb_window")]
     pub circuit_breaker_window_secs: u64,
+    #[serde(default = "default_debounce_ms")]
+    pub debounce_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconcile_interval_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub per_harness_mode: BTreeMap<String, DriftMode>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub per_path_mode: BTreeMap<String, DriftMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowlist_paths: Vec<String>,
 }
 
 fn default_cb_max() -> usize {
@@ -32,6 +42,32 @@ fn default_cb_max() -> usize {
 fn default_cb_window() -> u64 {
     10
 }
+fn default_debounce_ms() -> u64 {
+    25
+}
+
+impl DriftConfig {
+    /// Deterministic tiered policy precedence (I8-04):
+    /// allowlist_paths -> None (exempt) | per_path_mode | per_harness_mode | global mode.
+    pub fn effective_mode(&self, harness: &str, target_path: &str) -> Option<DriftMode> {
+        if self
+            .allowlist_paths
+            .iter()
+            .any(|pat| !pat.is_empty() && (target_path == pat || target_path.ends_with(pat)))
+        {
+            return None;
+        }
+        for (k, m) in &self.per_path_mode {
+            if target_path == k || target_path.ends_with(k) {
+                return Some(m.clone());
+            }
+        }
+        if let Some(m) = self.per_harness_mode.get(harness) {
+            return Some(m.clone());
+        }
+        Some(self.mode.clone())
+    }
+}
 
 impl Default for DriftConfig {
     fn default() -> Self {
@@ -39,6 +75,11 @@ impl Default for DriftConfig {
             mode: DriftMode::AutoHeal,
             circuit_breaker_max_heals: default_cb_max(),
             circuit_breaker_window_secs: default_cb_window(),
+            debounce_ms: default_debounce_ms(),
+            reconcile_interval_secs: None,
+            per_harness_mode: BTreeMap::new(),
+            per_path_mode: BTreeMap::new(),
+            allowlist_paths: Vec::new(),
         }
     }
 }
