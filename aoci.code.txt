@@ -8,7 +8,8 @@ CODING_STANDARDS.md[SQ5T]: F:定义人工代码评审专用判断标准，与自
 CONTEXT.md[SG7T]: F:确立Plinth领域统一词汇表及嵌入式Web控制台、Strangler退役与守护进程运行陷阱 | R:code:crates/plinth-server/src/lib.rs,code:crates/plinth-runtime/src/mcp_server.rs | A:- | S:rust-embed在编译期固化web/dist，前端迭代需传--web-dir；默认开启KV-Cache前缀稳定模式且重启守护进程须避免误杀mcp-serve
 Cargo.toml[FV7T]: F:定义Plinth六Crate Rust工作区拓扑、MIT协议元信息与共享依赖版本声明 | R:code:crates/plinth-core/Cargo.toml,code:crates/plinth-adapters/Cargo.toml,code:crates/plinth-server/Cargo.toml,code:crates/plinth-cli/Cargo.toml | A:- | S:serde_json启用preserve_order保障JSON无损补丁键序，rusqlite启用bundled零系统库依赖
 LICENSE[SG3T]: F:声明Plinth仓库MIT开源许可证正文（2026 BalderSKY），允许自由使用、修改与分发并附免责条款 | R:code:Cargo.toml,code:README.md | A:- | S:-
-README.md[SG5S]: F:概述Plinth v1.0产品能力、双轨投影、20工具MCP网关与Skill自演进、安全模型、可选集成及安装迁移指南 | R:code:CONTEXT.md,code:docs/v1.0-spec.md,code:install.sh,code:LICENSE | A:- | S:透明兼容旧~/.substrate目录与SUBSTRATE_*环境变量回退，MCP子命令为plinth mcp-serve且Web写API仅放行回环Origin
+README.md[SG5S]: F:Plinth英文首页，展示明暗2D航电控制台与Prompt发射台高清截图、Mermaid架构图、20工具MCP网关、安全模型及30秒快速上手 | R:code:README.zh-CN.md,code:CONTEXT.md,code:docs/v1.0-spec.md,code:install.sh,code:LICENSE | A:- | S:透明兼容旧~/.substrate与SUBSTRATE_*回退，MCP入口为plinth mcp-serve且Web写API仅放行回环Origin；截图均取自零隐私示例场景
+README.zh-CN.md[SG4S]: F:Plinth简体中文首页，提供双轨投影与MCP网关对比表、博朗白瓷/巴比伦绯碳/Prompt发射台展示图、架构图及安装迁移指南 | R:code:README.md,code:CONTEXT.md,code:install.sh,code:LICENSE | A:- | S:与英文README.md保持结构、截图路径(docs/assets/*.webp)与安全边界一致
 install.sh[OV5T]: F:POSIX sh一键安装脚本，检测Linux/macOS与x86_64/arm64架构，从BalderSKY/plinth Releases下载归档、校验SHA256并安装plinth二进制 | R:code:.github/workflows/release.yml,code:docs/v1.0-spec.md | A:PLINTH_INSTALL_DIR,PLINTH_VERSION | S:仅支持Linux/macOS及x86_64/arm64；缺SHA256SUMS或无校验工具时跳过校验；默认装至~/.local/bin
 
 ===/<repository>/.githooks/===
@@ -16,7 +17,7 @@ pre-commit[OQ5T]: F:提交前按暂存路径条件触发前端check门禁与Rust
 
 ===/<repository>/.github/workflows/===
 ci.yml[OV6T]: F:定义GitHub Actions持续集成流水线，串联前端门禁构建与跨平台Rust工作区测试 | R:code:web/package.json,code:Cargo.toml | A:- | S:Rust测试强依赖web产物web/dist且显式拦截任何包含three的3D构建产物
-release.yml[OV5T]: F:按v*标签自动构建嵌入式前端产物并交叉打包Linux(x86_64/arm64)与macOS(arm64/x86_64)发行包及SHA256SUMS | R:code:web/package.json,code:Cargo.toml | A:- | S:Rust Release编译前须先下载build-web产出的web/dist供rust-embed嵌入；linux-arm64走ubuntu-24.04-arm，macOS双架构均在macos-14构建
+release.yml[OV5T]: F:按v*标签自动构建嵌入式前端产物并交叉打包Linux(x86_64/arm64)与macOS(arm64/x86_64)发行包及SHA256SUMS | R:code:web/package.json,code:Cargo.toml | A:- | S:Rust Release编译前须先下载build-web产出的web/dist供rust-embed嵌入；linux-arm64走ubuntu-24.04-arm，macOS双架构均在macos-latest构建
 
 ===/<repository>/docs/===
 DESIGN.md[SB5S]: F:Plinth一期不可变Agent环境控制面架构设计规范，阐述实证双轨投影(ClassA/ClassB)、与magpie控制面分界、Crate分层、清单样例与验证套件 | R:code:crates/plinth-core/src/store.rs,code:crates/plinth-guard/src/watcher.rs,code:crates/plinth-guard/src/sandbox.rs,code:crates/plinth-adapters/src/patcher.rs | A:- | S:确立magpie独占供给层、Plinth独占环境层的零振荡分界，以及ClassA只读CAS(0555/0444)软链防原子rename绕过与ClassB字段级所有权补丁

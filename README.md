@@ -1,100 +1,187 @@
-# Plinth v1.0
+<div align="center">
 
-**Immutable Human-Agent Environment Control Plane & MCP Gateway** — compile a single declarative `env.toml` manifest into deterministic configurations across AI coding harnesses, guard against out-of-band drift with atomic CAS snapshots, and let Agents autonomously discover, lease, and evolve MCP tools and Skills under strict security guardrails.
+# PLINTH
 
-> Single Rust binary · Zero external runtime dependencies · Embedded 2D Web Console (`~90 kB` gzipped) · MIT Licensed
+**The Immutable Human-Agent Environment Control Plane & MCP Gateway**
+
+One declarative `env.toml` → deterministic projection across **Claude Code**, **Codex CLI**, **Antigravity**, **OMP**, and **Pi** · zero-bloat 20-tool MCP Gateway · autonomous Skill vault & self-evolution · real-time Drift Guard · embedded 2D Avionics Console.
+
+[![CI](https://github.com/BalderSKY/plinth/actions/workflows/ci.yml/badge.svg)](https://github.com/BalderSKY/plinth/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/BalderSKY/plinth?color=E64815)](https://github.com/BalderSKY/plinth/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-16181D.svg)](./LICENSE)
+[![Rust](https://img.shields.io/badge/Built%20with-Rust%20%2B%20React%2019-E64815.svg)](#workspace-architecture)
+
+**English** · [简体中文](./README.zh-CN.md) · [Quick Start](#-quick-start) · [UI Showcase](#-2d-avionics-console) · [20-Tool MCP Gateway](#-20-tool-autonomous-mcp-gateway) · [Security Model](#-security-model)
+
+<br />
+
+<img src="./docs/assets/hero-braun-light.webp" alt="Plinth 2D Avionics Console — Braun Alabaster Studio" width="100%" />
+
+*Plinth Web Console (`02 · Braun Alabaster Studio`) — live 5-harness capability matrix, token budget HUD, real-time Drift Guard oscilloscope, and progressive L2/L3 inspector embedded inside a single Rust binary.*
+
+</div>
+
+---
 
 ## Why Plinth?
 
-Running multiple AI coding CLIs (**Claude Code**, **Codex CLI**, **Antigravity**, **OMP**, **Pi**) quickly causes config drift, duplicated skills, plaintext secret leaks, and startup context bloat from dozens of eager MCP servers.
+If you run multiple AI coding harnesses (**Claude Code**, **Codex CLI**, **Antigravity**, **OMP**, **Pi**), your machine quickly turns into configuration quicksand:
 
-Plinth gives your machine one immutable foundation (`~/.plinth/env.toml`):
+| Pain Point | Hand-Edited Configs | **Plinth** |
+| :--- | :--- | :--- |
+| **Startup Context Bloat** | Eagerly loading 5–8 MCP servers burns 15k–30k tokens before you type a word | **KV-Cache Prefix-Stable Gateway**: keep `hotbar` tiny while all enabled MCPs stay 100% callable on demand (`0` extra startup tokens) |
+| **Config Drift & Corruption** | Stray CLIs overwrite `.claude.json` / `config.toml` or silently drop rules | **Dual-Track Projection**: Class A `0444` read-only CAS symlinks + Class B CST-preserving field patches + real-time Drift Guard with circuit breakers |
+| **Skill Fragmentation** | Skills scattered across `~/.claude`, `~/.codex`, `~/.agents`; slash commands vanish | **Multi-Harness Skill Vault**: 180+ skills searchable & readable on demand, active slash skills synced across all 4 harnesses with zero duplicate warnings |
+| **Blind Agent Self-Mods** | Agents edit host configs directly with no rollback or secret checks | **Time-Bounded Session Leases & Guardrails**: read-only TTL leases, exit-2 `PreToolUse` hooks, automatic snapshots, and byte-exact `plinth rollback` |
+| **Heavy External Dependencies** | Docker / Node / Postgres stacks just to manage local configs | **Single Rust Binary** (~17 MB) with bundled SQLite WAL + embedded 2D React/Vite console |
 
-- **Dual-Track Deterministic Projection**:
-  - **Class A (Immutable)**: Content-addressed `0444` read-only symlinks in `~/.plinth/store/` so stray tools cannot silently corrupt managed rules, hooks, or MCP configs.
-  - **Class B (Lossless Field Patch)**: Key-order-preserving JSON and CST-preserving TOML patching (`toml_edit`) that keeps comments and unmanaged runtime tables intact — and refuses to overwrite malformed files.
-- **Hybrid Hot-Swap MCP Gateway (`plinth mcp-serve`, 20 tools)**:
-  - **KV-Cache Prefix-Stable by default** (`prefix_stable_mode = true`): keep startup tool lists minimal (`hotbar`) while giving Agents full on-demand access to every enabled MCP server via `plinth_tool_search` and `plinth_tool_invoke` (with per-`(server, cwd)` process isolation).
-  - **Autonomous Skill Discovery & Self-Evolution**: `plinth_skill_search` (searches active + vaulted skills), `plinth_skill_read` (on-demand reads with cross-harness telemetry into SQLite `StateDb`), and `plinth_skill_evolve` (creates/updates vaulted skills with frontmatter, secret, and security scanning + atomic snapshots).
-  - **Session Leases & Proposals**: Agents mount time-bounded `read_only` MCP leases (`persist = false`) without mutating `env.toml`; unpinned runners and privilege escalations automatically downgrade to human approval proposals.
-- **Multi-Harness Skill Vault Sync**: Projects active skills from `~/.agents/skills-vault/` across `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, and `~/.omp/agent/skills` with canonical symlink deduplication (zero duplicate warnings).
-- **Real-Time Drift Guard & Atomic Rollback**: `notify` watcher with tiered policy precedence, oscillation circuit breakers, and byte-exact rollback (`plinth rollback`).
-- **Native PreToolUse Guardrails (`plinth hook-check`)**: Deterministic exit-2 interceptor blocking destructive filesystem commands, force pushes, self-modification, and secret exfiltration.
-- **Embedded 2D Avionics Console**: 10 light/dark themes (default `braun-alabaster`), live `/api/v1/*` + `/ws/events` sync, optimistic concurrency (`409 REVISION_CONFLICT`), Workspaces Governance, and Prompt Launchpad.
+---
+
+## 2D Avionics Console
+
+Embedded directly into the `plinth` binary via `rust-embed` (zero Three.js, zero external server dependencies, `< 10ms` live sync over `/api/v1/*` + `/ws/events`, **10 curated light & dark industrial themes**):
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./docs/assets/cockpit-crimson-dark.webp" alt="Plinth Dark Mode — Babylonia Crimson Carbon with 3-pane Diff, Live WebSocket & Snapshot Time-Machine" width="100%" />
+      <p align="center"><b>01 · Babylonia Crimson Carbon (Dark Avionics)</b><br /><sub>Live 3-pane bottom bay: Expected vs Disk SHA Diff · Real-Time WebSocket Stream · Atomic Snapshot Time-Machine</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./docs/assets/launchpad-studio.webp" alt="Plinth Prompt Launchpad and Custom /xxx Slash Command Drawer" width="100%" />
+      <p align="center"><b>Prompt Launchpad &amp; Zero-Tax <code>/xxx</code> Drawer</b><br /><sub>Assemble high-signal prompts with guardrail chips, inspect repo governance across 29+ workspaces, and dispatch directly to your CLI</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    M["~/.plinth/env.toml<br/>Single Source of Truth"] --> E["ProjectionEngine"]
+    E -->|"Class A · 0444 RO CAS Symlink"| A["Rules · Hooks · MCP JSON<br/>CLAUDE.md · AGENTS.md · settings.json"]
+    E -->|"Class B · Lossless CST Patch"| B["Shared Runtime Files<br/>~/.claude.json · ~/.codex/config.toml"]
+    E -->|"Multi-Harness Skill Vault"| V["~/.agents/skills-vault/<br/>→ Agy · Claude · Codex · OMP"]
+
+    G["Plinth Daemon<br/>127.0.0.1:4242"] --> W["DriftGuard Watcher<br/>Auto-Heal + Circuit Breaker"]
+    G --> UI["Embedded 2D Console<br/>/api/v1/* + /ws/events<br/>Loopback-Only CORS"]
+
+    MCP["plinth mcp-serve<br/>20-Tool Concurrent Gateway"] --> DS["Downstream MCP Pool<br/>Per-(server, cwd) Isolation<br/>3s Parallel Probe + 30s Cooldown"]
+    MCP --> DB["SQLite WAL StateDb<br/>Snapshots · Leases · Working-Set Traces"]
+```
+
+---
+
+## 20-Tool Autonomous MCP Gateway
+
+Expose **one** entry (`plinth mcp-serve`) to Claude Code, Codex, Antigravity, and OMP. Agents gain full self-service capability without polluting your startup context:
+
+- **Targeted On-Demand MCP Proxy**: `plinth_tool_search` (instant server-targeted lookup without cold-starting unrelated servers) · `plinth_tool_invoke` (supports per-`(server, cwd)` process isolation and auto `--repo` injection for `aoci`)
+- **Autonomous Skill Discovery & Self-Evolution**: `plinth_skill_search` (searches all active + vaulted skills) · `plinth_skill_read` (0-startup-tax reads with cross-harness `StateDb` telemetry that auto-queues promotion proposals on cold-miss thrashing) · `plinth_skill_evolve` (creates/iterates vaulted `SKILL.md` with YAML frontmatter, plaintext secret, and security scanning + atomic activation)
+- **Equipment, Leases & Rollback**: `plinth_status` · `plinth_plan` · `plinth_mcp_list` · `plinth_mcp_probe` · `plinth_skills_list` · `plinth_profile_list` · `plinth_equip_mcp` (default `persist=false` TTL `read_only` lease) · `plinth_switch_profile` · `plinth_toggle_skill` · `plinth_rollback`
+- **Marketplace & Multi-Repo Governance**: `plinth_market_search` · `plinth_market_install` · `plinth_workspace_inspect` · `plinth_workspace_bootstrap` · `plinth_workspace_aoci`
+
+---
 
 ## Quick Start
 
-### Install (Linux & macOS)
+### Install (Linux & macOS — `x86_64` / `arm64`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/BalderSKY/plinth/main/install.sh | sh
 ```
 
-Or build from source (requires Rust stable + Bun):
+Or build from source (Rust stable + Bun):
 
 ```bash
 cd web && bun install --frozen-lockfile && bun run build
 cd .. && cargo install --path crates/plinth-cli
 ```
 
-### Initialize & Run
+### Initialize, Project & Launch Console
 
 ```bash
-# Import existing local harness configs into ~/.plinth/env.toml (secret-sanitized)
+# 1. Import existing local harness configs into ~/.plinth/env.toml (plaintext secrets auto-sanitized)
 plinth init --import-local
 
-# Validate, preview diff, and apply deterministic projections
+# 2. Validate, preview diff, and apply deterministic projections
 plinth validate
 plinth plan
 plinth apply
 
-# Audit startup token budget, skill bloat, hooks, and shadow configs
+# 3. Audit startup token budget, skill hygiene, hooks, and shadow configs
 plinth audit
 plinth doctor
 
-# Start Drift Guard + embedded 2D Web Console (http://127.0.0.1:4242)
+# 4. Launch Drift Guard + Embedded 2D Web Console at http://127.0.0.1:4242
 plinth daemon --auto-port
+```
 
-# Or run as a systemd --user service (Linux / WSL2)
+<details>
+<summary><b>Run permanently via <code>systemd --user</code> (Linux / WSL2)</b></summary>
+
+```bash
+mkdir -p ~/.config/systemd/user
 plinth service systemd --addr 127.0.0.1:4242 > ~/.config/systemd/user/plinth.service
 systemctl --user daemon-reload && systemctl --user enable --now plinth.service
 ```
 
-### Migrating from Legacy `substrate` / Pre-v1.0 Manifests
+</details>
 
-Plinth transparently falls back to `~/.substrate` if `~/.plinth` does not exist yet (and honors `SUBSTRATE_WEB_TOKEN` / `SUBSTRATE_DATA_DIR` fallbacks). To convert legacy flat fields to canonical v1.0 grouped `[budget]` and `[agent]` tables (with automatic `.pre-v1.bak` backup):
+<details>
+<summary><b>Migrating from legacy <code>substrate</code> or pre-v1.0 <code>env.toml</code></b></summary>
+
+Plinth transparently falls back to `~/.substrate` if `~/.plinth` does not exist yet (and honors `SUBSTRATE_WEB_TOKEN` / `SUBSTRATE_DATA_DIR` fallbacks). To migrate legacy flat keys into canonical v1.0 `[budget]` and `[agent]` sections (with automatic `.pre-v1.bak` backup):
 
 ```bash
 plinth migrate --dry-run
 plinth migrate
 ```
 
-## Security Model (Defense-in-Depth)
+</details>
 
-- **Loopback-Only Web API**: `plinth daemon` binds to `127.0.0.1` by default, restricts CORS strictly to loopback origins (`127.0.0.1` / `localhost` / `[::1]`), and rejects cross-origin `Origin` headers on write endpoints with `403 Forbidden`. Set `PLINTH_WEB_TOKEN` to require bearer / `x-plinth-token` authentication on all write routes.
-- **Guardrails + Atomic Rollback**: `plinth hook-check` and `plinth_skill_evolve` provide deterministic static checks, plaintext secret rejection, audit trails, and byte-exact rollback snapshots. Treat static checks as defense-in-depth alongside OS-level isolation (`plinth exec` unprivileged Linux RO bind-mount sandbox).
+---
+
+## Security Model
+
+Plinth treats local AI infrastructure as a high-trust boundary and enforces **Defense-in-Depth**:
+
+- **Loopback-Only Web API & Anti-CSRF**: `plinth daemon` binds to `127.0.0.1`, restricts CORS strictly to loopback origins (`127.0.0.1`, `localhost`, `[::1]`), and rejects cross-origin `Origin` headers on write endpoints with `403 Forbidden`. Set `PLINTH_WEB_TOKEN` to require `Authorization: Bearer` / `x-plinth-token` authentication on all write routes.
+- **Confused-Deputy & Supply-Chain Guards**: Unpinned `npx`/`uvx` runners, `write` lease escalations, and attempts to overwrite `protected_mcps` automatically downgrade into human-approval proposals.
+- **Native Exit-2 Guardrails (`plinth hook-check`)**: Deterministic `PreToolUse` evaluator blocking destructive filesystem commands, force pushes, config self-modification, and secret exfiltration with exact exit code `2`.
+- **Kernel-Level Read-Only Sandbox (`plinth exec`)**: Unprivileged Linux `unshare -r -m` bind-mount read-only execution for Class A assets, backed by byte-exact `plinth rollback`.
+
+---
 
 ## Optional Integrations
 
-Plinth works standalone with Claude Code, Codex CLI, Antigravity, OMP, and Pi. When present on the host, it also offers optional zero-config integration with:
-- **AOCI** (`plinth workspace aoci` / per-repo `--repo <cwd>` gateway isolation)
-- **Matt Pocock Skills / pstack** (`plinth workspace bootstrap --matt`)
-- **Magpie** (read-only coexistence & overlap detection in `plinth doctor` / `plinth audit`)
+Plinth works completely standalone with Claude Code, Codex CLI, Antigravity, OMP, and Pi. When detected on your machine, it also provides optional zero-config integration with:
+
+- **AOCI** — per-repository `--repo <cwd>` gateway process isolation & `plinth workspace aoci` lifecycle commands
+- **Matt Pocock Skills / pstack** — non-destructive repo scaffolding via `plinth workspace bootstrap --matt`
+- **Magpie** — read-only coexistence & overlap detection in `plinth doctor` / `plinth audit`
+
+---
 
 ## Workspace Architecture
 
 | Crate | Responsibility |
 | :--- | :--- |
-| `plinth-core` | Domain types, `env.toml` v1.0 schema & migration, SQLite WAL `StateDb`, `0555`/`0444` CAS store, working-set trace mining |
-| `plinth-adapters` | `HarnessAdapter` trait & registry, `ProjectionEngine`, skills vault sync/search/read/evolve, hooks linter, doctor, audit, bundle, workspaces |
-| `plinth-guard` | Filesystem `DriftGuard` watcher, debounce, circuit breakers, Linux `unshare` RO sandbox |
-| `plinth-runtime` | Concurrent 20-tool Agent MCP Server (`plinth mcp-serve`) & Multiplexing Gateway (`gateway`) |
-| `plinth-server` | Axum `/api/v1/*` + `/ws/events` API server (loopback CORS guard) & embedded 2D `web/dist` console |
-| `plinth-cli` | Single `plinth` binary entrypoint |
+| `plinth-core` | `env.toml` v1.0 schema & migration, SQLite WAL `StateDb`, `0555`/`0444` CAS store, working-set trace mining |
+| `plinth-adapters` | `HarnessAdapter` registry, `ProjectionEngine`, multi-harness skill vault sync/search/read/evolve, hooks linter, doctor, audit, bundle, workspaces |
+| `plinth-guard` | `notify` DriftGuard watcher, debounce, oscillation circuit breakers, Linux `unshare` RO sandbox |
+| `plinth-runtime` | Concurrent 20-tool Agent MCP Server (`plinth mcp-serve`) & per-`(server, cwd)` multiplexing gateway |
+| `plinth-server` | Axum `/api/v1/*` + `/ws/events` server (loopback CORS guard) & `rust-embed` 2D Web Console |
+| `plinth-cli` | Single `plinth` binary entrypoint + 58 end-to-end & adversarial integration tests |
+
+---
 
 ## Documentation & License
 
-- [CONTEXT.md](./CONTEXT.md) — Canonical domain glossary & runtime traps
+- [README.zh-CN.md](./README.zh-CN.md) — 简体中文完整说明
+- [CONTEXT.md](./CONTEXT.md) — Canonical domain glossary & runtime invariants
 - [docs/v1.0-spec.md](./docs/v1.0-spec.md) — v1.0 product & architecture specification
 - [docs/api-v1.schema.json](./docs/api-v1.schema.json) — Machine-checked `/api/v1/*` JSON Schema
-- [LICENSE](./LICENSE) — MIT License
+- [LICENSE](./LICENSE) — MIT © 2026 BalderSKY
