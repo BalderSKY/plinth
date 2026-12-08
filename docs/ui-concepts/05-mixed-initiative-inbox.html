@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Style 05 — Mixed-Initiative Triage Inbox · Plinth</title>
+<style>
+  :root {
+    --bg: #101116; --bg2: #161822; --bg3: #1e2130; --line: #282c3f;
+    --text: #f0f2f8; --muted: #8f96ad;
+    --violet: #8b5cf6; --cyan: #22d3ee; --green: #34d399; --red: #fb7185; --amber: #fbbf24;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .mono { font-family: var(--mono); }
+  button { font: inherit; color: inherit; background: var(--bg3); border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; transition: .12s; }
+  button:hover { border-color: #464e70; }
+  .kbd { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 4px; border: 1px solid #3c425e; color: var(--muted); margin-left: 4px; }
+
+  header { height: 48px; padding: 0 18px; background: var(--bg2); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+  .layout { flex: 1; display: grid; grid-template-columns: 380px 1fr; overflow: hidden; }
+
+  .inbox { border-right: 1px solid var(--line); background: var(--bg2); display: flex; flex-direction: column; overflow: hidden; }
+  .inbox-head { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .inbox-list { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .item { padding: 11px 12px; border-radius: 9px; border: 1px solid transparent; cursor: pointer; background: rgba(255,255,255,.015); }
+  .item:hover { background: var(--bg3); }
+  .item.active { background: rgba(139,92,246,.14); border-color: rgba(139,92,246,.5); }
+  .item.done { opacity: .45; }
+  .item-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .tag { font-size: 10px; font-family: var(--mono); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+  .tag.prop { background: rgba(139,92,246,.2); color: #c4b5fd; }
+  .tag.lease { background: rgba(34,211,238,.16); color: var(--cyan); }
+  .tag.drift { background: rgba(251,113,133,.18); color: var(--red); }
+  .tag.env { background: rgba(251,191,36,.16); color: var(--amber); }
+
+  .detail { padding: 24px 28px; overflow: auto; display: flex; flex-direction: column; gap: 18px; }
+  .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .diff { font-family: var(--mono); font-size: 12px; background: #0a0b10; border: 1px solid var(--line); border-radius: 8px; padding: 12px; line-height: 1.6; white-space: pre-wrap; color: #c9d2e8; }
+  .actions { display: flex; gap: 10px; align-items: center; }
+  .btn-ok { background: var(--green); border-color: var(--green); color: #052e16; font-weight: 700; }
+  .btn-no { background: rgba(251,113,133,.15); border-color: rgba(251,113,133,.5); color: var(--red); font-weight: 600; }
+  footer { height: 28px; padding: 0 18px; background: var(--bg2); border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <div style="display:flex;align-items:center;gap:10px">
+      <b>PLINTH · MIXED-INITIATIVE INBOX</b>
+      <span class="tag prop" id="pendingCount">4 待处理</span>
+    </div>
+    <div style="font-size:12px;color:var(--muted)">键盘加速：<span class="kbd">J/K</span> 切换 <span class="kbd">A</span> 批准/修复 <span class="kbd">R</span> 拒绝/忽略</div>
+  </header>
+
+  <main class="layout">
+    <aside class="inbox">
+      <div class="inbox-head">
+        <b>协同收件箱（Agent 提案 · 租约 · 漂移）</b>
+        <button style="padding:3px 8px;font-size:11px" onclick="resetAll()">重置演示</button>
+      </div>
+      <div class="inbox-list" id="list"></div>
+    </aside>
+    <section class="detail" id="detail"></section>
+  </main>
+
+  <footer>
+    <span>Style 05 · Mixed-Initiative Command Center（以人类“审批与接管”为中心，零噪音高效率）</span>
+    <span id="footMsg">✓ 每次批准前自动创建 Snapshot，随时可撤回</span>
+  </footer>
+
+<script>
+const INITIAL = [
+  { id:'prop-7', type:'prop', badge:'PROPOSAL', title:'codex 请求启用 playwright', meta:'+450t · 影响 Claude, Codex',
+    why:'PR #42 需要无头浏览器跑视觉回归截图，当前模式为 propose_only，等待你的显式批准。',
+    diff:'+ [mcp_servers.playwright]\n+ enabled = true\n+ command = "npx"\n+ args = ["@playwright/mcp@0.0.28"]\n+ harnesses = ["claude", "codex"]',
+    okLabel:'批准并写入', noLabel:'拒绝提案', done:false },
+  { id:'lease-pg', type:'lease', badge:'LEASE · 23m', title:'claude-code 临时租约 postgres_mcp', meta:'+380t · 仅内存会话，未写盘',
+    why:'Agent 正在排查数据库迁移结构；租约到期将自动回收，也可一键转正写入 env.toml。',
+    diff:'scope = "session_lease"\nagent = "claude-code"\nttl_remaining = "23m 40s"\npin_hotbar = true',
+    okLabel:'转正为持久能力', noLabel:'立即撤销租约', done:false },
+  { id:'drift-codex', type:'drift', badge:'DRIFT', title:'~/.codex/config.toml 发生外部漂移', meta:'熔断器已开启 · 防止反复覆盖',
+    why:'检测到外部插件修改了 Codex 配置文件，触发了 Circuit Breaker。建议预览差异后一键对齐。',
+    diff:'- # 外部写入删除了 codegraph 配置段\n+ [mcp_servers.codegraph]  # 将从 env.toml 恢复',
+    okLabel:'重置熔断并恢复', noLabel:'保留现状并忽略', done:false },
+  { id:'env-cg', type:'env', badge:'MISSING_ENV', title:'codegraph_memory 缺少环境变量', meta:'未设置 CODEGRAPH_API_KEY',
+    why:'静态探针发现该能力引用了 ${env:CODEGRAPH_API_KEY} 但当前 Shell 未导出。',
+    diff:'missing_env = ["CODEGRAPH_API_KEY"]\nsuggestion = "export CODEGRAPH_API_KEY=... 或在 env.toml 中停用该服务"',
+    okLabel:'标记已配置并复测', noLabel:'暂时停用该能力', done:false },
+];
+let queue = structuredClone(INITIAL), idx = 0;
+
+function resetAll() { queue = structuredClone(INITIAL); idx = 0; render(); }
+function act(approved) {
+  const cur = queue[idx]; if (!cur) return;
+  cur.done = true;
+  document.getElementById('footMsg').textContent = `✓ 已处理「${cur.title}」-> ${approved ? cur.okLabel : cur.noLabel}`;
+  const next = queue.findIndex((x, i) => i > idx && !x.done);
+  idx = next >= 0 ? next : Math.max(0, queue.findIndex(x => !x.done));
+  render();
+}
+
+function render() {
+  const left = queue.filter(x=>!x.done).length;
+  document.getElementById('pendingCount').textContent = left ? `${left} 待处理` : 'Inbox Zero ✓';
+  document.getElementById('list').innerHTML = queue.map((x, i) => `
+    <div class="item ${i===idx?'active':''} ${x.done?'done':''}" onclick="idx=${i};render()">
+      <div class="item-top"><span class="tag ${x.type}">${x.badge}</span><span class="mono" style="font-size:11px;color:var(--muted)">${x.done?'已处理':'待拍板'}</span></div>
+      <div style="font-weight:600;margin-bottom:2px">${x.title}</div>
+      <div style="font-size:11px;color:var(--muted)">${x.meta}</div>
+    </div>`).join('');
+
+  const cur = queue[idx];
+  document.getElementById('detail').innerHTML = `
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+        <span class="tag ${cur.type}">${cur.badge}</span>
+        <h2 style="font-size:18px">${cur.title}</h2>
+      </div>
+      <p style="color:var(--muted);line-height:1.6">${cur.why}</p>
+    </div>
+    <div class="card">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.06em">Desired Impact & Diff Preview</div>
+      <div class="diff">${cur.diff}</div>
+    </div>
+    <div class="actions">
+      <button class="btn-ok" onclick="act(true)">${cur.okLabel} <span class="kbd" style="color:#052e16;border-color:#065f46">A</span></button>
+      <button class="btn-no" onclick="act(false)">${cur.noLabel} <span class="kbd">R</span></button>
+      <span style="font-size:12px;color:var(--muted);margin-left:auto">🛡️ 所有写入均受 CAS Snapshot 兜底，可 1 秒回滚</span>
+    </div>`;
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'j' || e.key === 'ArrowDown') { idx = (idx + 1) % queue.length; render(); }
+  if (e.key === 'k' || e.key === 'ArrowUp') { idx = (idx - 1 + queue.length) % queue.length; render(); }
+  if (e.key.toLowerCase() === 'a') act(true);
+  if (e.key.toLowerCase() === 'r') act(false);
+});
+render();
+</script>
+</body>
+</html>

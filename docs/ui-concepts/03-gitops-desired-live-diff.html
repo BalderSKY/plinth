@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Style 03 — GitOps Desired vs Live Diff Console · Plinth</title>
+<style>
+  :root {
+    --bg: #0f172a; --bg2: #151f38; --bg3: #1e293b; --line: #28354f;
+    --text: #f1f5f9; --muted: #94a3b8;
+    --green: #34d399; --amber: #fbbf24; --red: #f87171; --blue: #60a5fa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .mono { font-family: var(--mono); }
+  button { font: inherit; color: inherit; background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  button:hover { border-color: #475569; }
+  .btn-sync { background: var(--green); border-color: var(--green); color: #052e16; font-weight: 700; }
+
+  header { height: 50px; padding: 0 18px; background: var(--bg2); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .sync-badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; font-family: var(--mono); }
+  .sync-badge.ok { background: rgba(52,211,153,.14); color: var(--green); border: 1px solid rgba(52,211,153,.4); }
+  .sync-badge.out { background: rgba(251,191,36,.15); color: var(--amber); border: 1px solid rgba(251,191,36,.45); }
+  .sync-badge.err { background: rgba(248,113,113,.15); color: var(--red); border: 1px solid rgba(248,113,113,.45); }
+
+  .split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+  .pane { display: flex; flex-direction: column; overflow: hidden; }
+  .pane:first-child { border-right: 1px solid var(--line); }
+  .pane-head { padding: 10px 16px; background: var(--bg2); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .pane-body { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+
+  .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card.out { border-color: rgba(251,191,36,.5); }
+  .card.err { border-color: rgba(248,113,113,.5); }
+  .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .diff { font-family: var(--mono); font-size: 11.5px; background: #0a1020; border: 1px solid var(--line); border-radius: 6px; padding: 10px; line-height: 1.55; overflow-x: auto; }
+  .diff .add { color: var(--green); background: rgba(52,211,153,.09); display: block; padding: 0 4px; }
+  .diff .del { color: var(--red); background: rgba(248,113,113,.1); display: block; padding: 0 4px; }
+  .diff .ctx { color: var(--muted); display: block; padding: 0 4px; }
+
+  .timeline { height: 54px; padding: 0 18px; background: var(--bg2); border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .snaps { display: flex; gap: 8px; align-items: center; }
+  .snap { font-family: var(--mono); font-size: 11px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); cursor: pointer; }
+  .snap.active { border-color: var(--blue); color: var(--blue); background: rgba(96,165,250,.12); }
+</style>
+</head>
+<body>
+  <header>
+    <div style="display:flex;align-items:center;gap:10px">
+      <b style="letter-spacing:.03em">PLINTH · GITOPS DIFF</b>
+      <span class="sync-badge out" id="syncBadge">OutOfSync (2 files)</span>
+    </div>
+    <div style="display:flex;gap:6px" id="scenBtns">
+      <button onclick="setMode('out')">有待同步 Diff</button>
+      <button onclick="setMode('synced')">完全对齐 Synced</button>
+      <button onclick="setMode('drift')">外部漂移 Drift</button>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button onclick="setMode('synced')">Dry-Run Plan</button>
+      <button class="btn-sync" onclick="setMode('synced')">Sync / Apply 写入</button>
+    </div>
+  </header>
+
+  <main class="split">
+    <section class="pane">
+      <div class="pane-head">
+        <div><b>期望态 · Desired State</b> <span class="mono" style="color:var(--muted);margin-left:6px">~/.plinth/env.toml</span></div>
+        <span class="mono" style="font-size:11px;color:var(--blue)">rev-7b0310</span>
+      </div>
+      <div class="pane-body" id="leftPane"></div>
+    </section>
+
+    <section class="pane">
+      <div class="pane-head">
+        <div><b>实态 · Live Projected Files</b> <span style="color:var(--muted);margin-left:6px">磁盘真实文件对比</span></div>
+        <span style="font-size:11px;color:var(--muted)">Style 03 · Argo CD 式对齐视图</span>
+      </div>
+      <div class="pane-body" id="rightPane"></div>
+    </section>
+  </main>
+
+  <footer class="timeline">
+    <div class="snaps">
+      <span style="color:var(--muted);font-size:12px">Snapshot 历史轴：</span>
+      <button class="snap" onclick="setMode('synced')">#40 10:12 (init)</button>
+      <button class="snap" onclick="setMode('out')">#41 10:35 (+context7)</button>
+      <button class="snap active" onclick="setMode('synced')">#42 10:47 (HEAD)</button>
+    </div>
+    <span style="font-size:11px;color:var(--muted)">所见即所写：先看精确 Diff 再 Sync，彻底消除“怕改坏配置”的心理障碍</span>
+  </footer>
+
+<script>
+const CAPS = [
+  { id:'codegraph', name:'CodeGraph', on:true, hosts:'claude, codex, agy, omp' },
+  { id:'context7', name:'Context7', on:true, hosts:'claude, codex, agy, omp' },
+  { id:'playwright', name:'Playwright', on:true, hosts:'claude, codex' },
+  { id:'normify', name:'Normify', on:true, hosts:'claude, codex' },
+];
+let mode = 'out';
+
+function setMode(m) { mode = m; render(); }
+function toggleCap(id) {
+  const c = CAPS.find(x=>x.id===id); c.on = !c.on;
+  mode = 'out'; render();
+}
+
+function render() {
+  const badge = document.getElementById('syncBadge');
+  badge.className = 'sync-badge ' + (mode==='synced'?'ok':mode==='drift'?'err':'out');
+  badge.textContent = mode==='synced' ? 'Synced (4/4 hosts)' : mode==='drift' ? 'Drifted · Breaker Open' : 'OutOfSync (2 host files)';
+
+  document.getElementById('leftPane').innerHTML = CAPS.map(c => `
+    <div class="card">
+      <div class="card-top">
+        <div><b>${c.name}</b> <span class="mono" style="color:var(--muted);font-size:11px">[mcp_servers.${c.id}]</span></div>
+        <button onclick="toggleCap('${c.id}')" style="color:${c.on?'var(--green)':'var(--muted)'}">${c.on?'enabled = true':'enabled = false'}</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted)">目标宿主：<span class="mono">${c.hosts}</span></div>
+    </div>`).join('') + `
+    <div class="card" style="border-style:dashed">
+      <div class="card-top"><b>Agent 协同提案（propose_only）</b><span class="sync-badge out">PENDING</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">codex 请求将 <span class="mono">playwright</span> 投影至 <span class="mono">~/.codex/config.toml</span>（+450 tokens）</div>
+      <div style="display:flex;gap:8px"><button class="btn-sync" onclick="setMode('synced')">批准并 Sync</button><button onclick="setMode('synced')">拒绝</button></div>
+    </div>`;
+
+  const claudeDiff = mode === 'synced'
+    ? `<span class="ctx">  "mcpServers": { "codegraph": {...}, "context7": {...}, "playwright": {...} }</span>`
+    : `<span class="ctx">  "mcpServers": {</span><span class="ctx">    "codegraph": { "command": "codegraph-mcp" },</span><span class="add">+   "playwright": { "command": "npx", "args": ["@playwright/mcp@0.0.28"] }</span><span class="ctx">  }</span>`;
+
+  const codexDiff = mode === 'drift'
+    ? `<span class="del">- # 外部进程绕过 Plinth 删除了 [mcp_servers.codegraph]</span><span class="add">+ [mcp_servers.codegraph]  # 点击 Sync 将无损恢复</span>`
+    : mode === 'out'
+    ? `<span class="ctx">  [mcp_servers.context7]</span><span class="add">+ [mcp_servers.playwright]</span><span class="add">+ command = "npx"</span>`
+    : `<span class="ctx">  # 100% 与 env.toml (rev-7b0310) 字节一致</span>`;
+
+  document.getElementById('rightPane').innerHTML = `
+    <div class="card ${mode==='out'?'out':''}">
+      <div class="card-top"><span class="mono">~/.claude.json</span><span class="sync-badge ${mode==='synced'?'ok':'out'}">${mode==='synced'?'Synced':'OutOfSync'}</span></div>
+      <div class="diff">${claudeDiff}</div>
+    </div>
+    <div class="card ${mode==='drift'?'err':mode==='out'?'out':''}">
+      <div class="card-top"><span class="mono">~/.codex/config.toml</span><span class="sync-badge ${mode==='drift'?'err':mode==='synced'?'ok':'out'}">${mode==='drift'?'Drifted (Breaker Open)':mode==='synced'?'Synced':'OutOfSync'}</span></div>
+      <div class="diff">${codexDiff}</div>
+    </div>
+    <div class="card">
+      <div class="card-top"><span class="mono">~/.gemini/antigravity/mcp_config.json</span><span class="sync-badge ok">Synced</span></div>
+      <div class="diff"><span class="ctx">  # 与期望态一致，无需写入</span></div>
+    </div>`;
+}
+render();
+</script>
+</body>
+</html>

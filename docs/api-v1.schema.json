@@ -1,0 +1,305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plinth.local/schemas/api-v1.schema.json",
+  "title": "Plinth Workbench API v1 Contract",
+  "description": "Single authoritative interface contract shared by plinth-server (/api/v1/*) and the TypeScript web workbench.",
+  "type": "object",
+  "$defs": {
+    "BusinessDomain": {
+      "type": "string",
+      "enum": ["engineering", "research", "design", "security", "ops"]
+    },
+    "EquipmentKind": {
+      "type": "string",
+      "enum": ["mcp", "skill"]
+    },
+    "EquipmentOwnership": {
+      "type": "string",
+      "enum": ["remote", "stashed", "equipped", "leased"]
+    },
+    "WeightTier": {
+      "type": "string",
+      "enum": ["light", "medium", "overloaded"]
+    },
+    "StatusEffect": {
+      "type": "string",
+      "enum": ["sealed", "corrupted", "drifted", "locked", "missing_binary", "missing_env", "unpinned", "warning"]
+    },
+    "SourceKind": {
+      "type": "string",
+      "enum": ["builtin", "http_json", "local_dir", "git_repo"]
+    },
+    "SourceStatusCode": {
+      "type": "string",
+      "enum": ["builtin", "online", "cached", "local", "error"]
+    },
+    "GatewayConfig": {
+      "type": "object",
+      "required": ["enabled", "hotbar", "default_lease_ttl_secs"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "hotbar": { "type": "array", "items": { "type": "string" } },
+        "default_lease_ttl_secs": { "type": "integer", "minimum": 1 },
+        "binary_path": { "type": ["string", "null"] }
+      }
+    },
+    "AgentApiPolicy": {
+      "type": "object",
+      "required": ["enabled", "mode", "protected_mcps"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["direct_apply", "propose_only"] },
+        "protected_mcps": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "GuardSummary": {
+      "type": "object",
+      "required": ["running", "paused", "mode", "open_breakers", "total_heals"],
+      "properties": {
+        "running": { "type": "boolean" },
+        "paused": { "type": "boolean" },
+        "paused_until": { "type": ["string", "null"] },
+        "mode": { "type": "string", "enum": ["auto_heal", "alert_only"] },
+        "open_breakers": { "type": "array", "items": { "type": "string" } },
+        "total_heals": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WeightSummary": {
+      "type": "object",
+      "required": [
+        "used_tokens", "max_tokens", "pct", "tier",
+        "equipped_mcps", "stashed_mcps", "equipped_skills", "stashed_skills",
+        "estimated_tools", "max_tools_warn"
+      ],
+      "properties": {
+        "used_tokens": { "type": "integer", "minimum": 0 },
+        "max_tokens": { "type": "integer", "minimum": 1 },
+        "pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "tier": { "$ref": "#/$defs/WeightTier" },
+        "equipped_mcps": { "type": "integer", "minimum": 0 },
+        "stashed_mcps": { "type": "integer", "minimum": 0 },
+        "equipped_skills": { "type": "integer", "minimum": 0 },
+        "stashed_skills": { "type": "integer", "minimum": 0 },
+        "estimated_tools": { "type": "integer", "minimum": 0 },
+        "max_tools_warn": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ChassisModule": {
+      "type": "object",
+      "required": ["id", "name", "detail", "locked", "active"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "detail": { "type": "string" },
+        "locked": { "type": "boolean" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "HarnessSlot": {
+      "type": "object",
+      "required": ["harness", "intact_count", "managed_count", "drifted_count", "status"],
+      "properties": {
+        "harness": { "type": "string" },
+        "intact_count": { "type": "integer", "minimum": 0 },
+        "managed_count": { "type": "integer", "minimum": 0 },
+        "drifted_count": { "type": "integer", "minimum": 0 },
+        "status": { "type": "string", "enum": ["online", "drifted", "idle"] }
+      }
+    },
+    "Equipment": {
+      "type": "object",
+      "required": [
+        "id", "name", "kind", "domain", "summary", "ownership",
+        "source_id", "source_name", "weight", "effects", "supply_chain",
+        "hotbar", "locked", "args", "env_vars", "harnesses", "health_status", "issues", "tags"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/EquipmentKind" },
+        "domain": { "$ref": "#/$defs/BusinessDomain" },
+        "summary": { "type": "string" },
+        "ownership": { "$ref": "#/$defs/EquipmentOwnership" },
+        "source_id": { "type": "string" },
+        "source_name": { "type": "string" },
+        "weight": {
+          "type": "object",
+          "required": ["tokens", "tools"],
+          "properties": {
+            "tokens": { "type": "integer", "minimum": 0 },
+            "tools": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "effects": { "type": "array", "items": { "$ref": "#/$defs/StatusEffect" } },
+        "seal_detail": { "type": ["string", "null"] },
+        "supply_chain": {
+          "type": "object",
+          "required": ["pinned"],
+          "properties": {
+            "pinned": { "type": "boolean" },
+            "warning": { "type": ["string", "null"] }
+          }
+        },
+        "hotbar": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "transport": { "type": ["string", "null"], "enum": ["stdio", "http", "sse", null] },
+        "endpoint": { "type": ["string", "null"] },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "env_vars": { "type": "array", "items": { "type": "string" } },
+        "harnesses": { "type": "array", "items": { "type": "string" } },
+        "health_status": { "type": "string", "enum": ["healthy", "degraded", "unhealthy", "disabled", "unprobed"] },
+        "issues": { "type": "array", "items": { "type": "string" } },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "path": { "type": ["string", "null"] }
+      }
+    },
+    "LoadoutSet": {
+      "type": "object",
+      "required": ["id", "name", "origin", "summary", "active", "mcps", "skills", "est_tokens", "delta_tokens", "match_pct"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "origin": { "type": "string", "enum": ["profile", "blueprint"] },
+        "domain": { "anyOf": [{ "$ref": "#/$defs/BusinessDomain" }, { "type": "null" }] },
+        "summary": { "type": "string" },
+        "active": { "type": "boolean" },
+        "mcps": { "type": "array", "items": { "type": "string" } },
+        "skills": { "type": "array", "items": { "type": "string" } },
+        "est_tokens": { "type": "integer", "minimum": 0 },
+        "delta_tokens": { "type": "integer" },
+        "match_pct": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "SourceEntry": {
+      "type": "object",
+      "required": ["id", "name", "kind", "url", "enabled", "item_count", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/SourceKind" },
+        "url": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "item_count": { "type": "integer", "minimum": 0 },
+        "status": { "$ref": "#/$defs/SourceStatusCode" },
+        "last_error": { "type": ["string", "null"] }
+      }
+    },
+    "AuditEvent": {
+      "type": "object",
+      "required": ["id", "ts", "event_type", "harness", "target_path", "detail", "latency_ms", "healed"],
+      "properties": {
+        "id": { "type": "integer" },
+        "ts": { "type": "string" },
+        "event_type": { "type": "string" },
+        "harness": { "type": "string" },
+        "target_path": { "type": "string" },
+        "detail": { "type": "string" },
+        "latency_ms": { "type": "number" },
+        "healed": { "type": "boolean" }
+      }
+    },
+    "ApiErrorCode": {
+      "type": "string",
+      "enum": [
+        "REVISION_CONFLICT",
+        "UNPINNED_CONFIRM_REQUIRED",
+        "LOCKED_EQUIPMENT",
+        "VALIDATION_FAILED",
+        "NOT_FOUND",
+        "BAD_REQUEST",
+        "FORBIDDEN",
+        "INTERNAL_ERROR"
+      ]
+    },
+    "ApiError": {
+      "type": "object",
+      "required": ["ok", "code", "message", "retryable"],
+      "properties": {
+        "ok": { "const": false },
+        "code": { "$ref": "#/$defs/ApiErrorCode" },
+        "message": { "type": "string" },
+        "error": { "type": "string" },
+        "retryable": { "type": "boolean" },
+        "current_revision": { "type": ["string", "null"] }
+      }
+    },
+    "LeaseEntry": {
+      "type": "object",
+      "required": ["id", "equipment_id", "agent", "reason", "pin_hotbar", "created_at", "expires_at", "ttl_remaining_secs"],
+      "properties": {
+        "id": { "type": "string" },
+        "equipment_id": { "type": "string" },
+        "agent": { "type": "string" },
+        "reason": { "type": "string" },
+        "pin_hotbar": { "type": "boolean" },
+        "created_at": { "type": "string" },
+        "expires_at": { "type": "string" },
+        "ttl_remaining_secs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ProposalStatus": {
+      "type": "string",
+      "enum": ["pending", "approved", "rejected"]
+    },
+    "ProposalEntry": {
+      "type": "object",
+      "required": ["id", "agent", "action", "target_id", "summary", "delta_tokens", "status", "created_at"],
+      "properties": {
+        "id": { "type": "string" },
+        "agent": { "type": "string" },
+        "action": { "type": "string" },
+        "target_id": { "type": "string" },
+        "summary": { "type": "string" },
+        "delta_tokens": { "type": "integer" },
+        "status": { "$ref": "#/$defs/ProposalStatus" },
+        "created_at": { "type": "string" }
+      }
+    },
+    "WorkbenchState": {
+      "type": "object",
+      "required": [
+        "version", "revision", "active_set_id", "gateway", "agent_api", "guard", "weight",
+        "chassis", "harnesses", "equipment", "sets", "sources", "leases", "proposals", "recent_events"
+      ],
+      "properties": {
+        "version": { "const": 1 },
+        "revision": { "type": "string" },
+        "active_set_id": { "type": "string" },
+        "gateway": { "$ref": "#/$defs/GatewayConfig" },
+        "agent_api": { "$ref": "#/$defs/AgentApiPolicy" },
+        "guard": { "$ref": "#/$defs/GuardSummary" },
+        "weight": { "$ref": "#/$defs/WeightSummary" },
+        "chassis": { "type": "array", "items": { "$ref": "#/$defs/ChassisModule" } },
+        "harnesses": { "type": "array", "items": { "$ref": "#/$defs/HarnessSlot" } },
+        "equipment": { "type": "array", "items": { "$ref": "#/$defs/Equipment" } },
+        "sets": { "type": "array", "items": { "$ref": "#/$defs/LoadoutSet" } },
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/SourceEntry" } },
+        "leases": { "type": "array", "items": { "$ref": "#/$defs/LeaseEntry" } },
+        "proposals": { "type": "array", "items": { "$ref": "#/$defs/ProposalEntry" } },
+        "recent_events": { "type": "array", "items": { "$ref": "#/$defs/AuditEvent" } },
+        "latest_snapshot_id": { "type": ["string", "null"] }
+      }
+    },
+    "CommandResponse": {
+      "type": "object",
+      "required": ["ok", "command", "message", "workbench"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "type": "string" },
+        "message": { "type": "string" },
+        "snapshot_id": { "type": ["string", "null"] },
+        "workbench": { "$ref": "#/$defs/WorkbenchState" }
+      }
+    },
+    "EquipmentCommandReq": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["equip", "stash", "unseal", "toggle_hotbar"] },
+        "allow_unpinned": { "type": "boolean", "default": false },
+        "harnesses": { "type": ["array", "null"], "items": { "type": "string" } },
+        "expected_revision": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

@@ -1,15 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/substrate-core",
-    "crates/substrate-adapters",
-    "crates/substrate-guard",
-    "crates/substrate-server",
-    "crates/substrate-cli",
+    "crates/plinth-core",
+    "crates/plinth-adapters",
+    "crates/plinth-guard",
+    "crates/plinth-runtime",
+    "crates/plinth-server",
+    "crates/plinth-cli",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 

@@ -14,23 +14,23 @@
 
 | ID | Spec | Module |
 | :--- | :--- | :--- |
-| `I3-01` | Built-in native Rust `PreToolUse` guardrail evaluator (`evaluate_hook_stdin`) reading JSON from `stdin` (no truncation) | `substrate-adapters/hooks` |
-| `I3-02` | `substrate hook-check` CLI command exiting with exact code `2` + reason on `stderr` when blocked, `0` when allowed | `substrate-cli` |
-| `I3-03` | Block agent self-modification of protected environment paths (`~/.substrate`, `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`) in bash commands | `substrate-adapters/hooks` |
-| `I3-04` | Block destructive filesystem commands (`rm -rf /`, `rm -rf ~`, `rm -rf $HOME`) including path/wrapper evasion (`/bin/rm`, `env rm`, `nohup rm`) | `substrate-adapters/hooks` |
-| `I3-05` | Block interpreter-based destructive bypasses (`python3 -c ... rmtree`, `perl -e ... unlink`, `node -e ... rmSync`) | `substrate-adapters/hooks` |
-| `I3-06` | Block obfuscated execution (`base64 -d \| sh/bash`, `curl ... \| sh/bash`, `wget ... \| sh/bash`) | `substrate-adapters/hooks` |
-| `I3-07` | Block destructive git commands (`git push --force` / `-f`, `git reset --hard`, `git clean -fd`) | `substrate-adapters/hooks` |
-| `I3-08` | Block secret-file exfiltration via Bash (`cat .env`, `cat ~/.ssh/id_rsa`, `grep ... .env`) closing the Claude Read/Bash tool-mismatch gap | `substrate-adapters/hooks` |
-| `I3-09` | Block `Write`/`Edit` tool calls targeting protected Substrate/harness guardrail paths (`tool_input.file_path` / `path`) | `substrate-adapters/hooks` |
-| `I3-10` | Configurable `GuardrailsSpec` in `env.toml` (allow extra custom `blocked_patterns`, `protected_paths`, `allow_force_push` toggle) | `substrate-core/manifest` |
-| `I3-11` | Static hook linter: detect `exit 1` without `exit 2` in referenced hook scripts (`exit_code_trap`) | `substrate-adapters/hooks` |
-| `I3-12` | Static hook linter: detect `$TOOL_INPUT` env var usage in Codex hooks (`stdin_vs_env_trap`) | `substrate-adapters/hooks` |
-| `I3-13` | Static hook linter: detect broad `Bash(*)` in Claude `permissions.allow` overriding `deny`/`ask` (`allow_overrides_deny`) | `substrate-adapters/hooks` |
-| `I3-14` | Static hook linter: detect dangerous `permissionDecision: "allow"` or `hasTrustDialogHooksAccepted` in settings/hooks | `substrate-adapters/hooks` |
-| `I3-15` | Static hook linter: verify referenced hook script files exist, are executable, and warn if world/group-writable (`hook_script_writable`) | `substrate-adapters/hooks` |
-| `I3-16` | Inspect Codex `hooks.json` vs `config.toml` `[hooks.state.*]` count & missing trust entries (`codex_hook_trust`) | `substrate-adapters/hooks` |
-| `I3-17` | Integrate all hook security & correctness lints into `substrate audit` | `substrate-adapters/harnesses` |
-| `I3-18` | Add `substrate hooks audit` and `substrate hooks generate-guard` (outputs ready-to-wire `PreToolUse` JSON snippet pointing to `substrate hook-check`) | `substrate-cli` |
-| `I3-19` | Add `GET /api/hooks` HTTP endpoint returning hook lint & guardrail policy report | `substrate-server` |
-| `I3-20` | Automated integration test suite covering all 20 Iteration 3 specs (including real `exit 2` subprocess check) | `substrate-cli/tests` |
+| `I3-01` | Built-in native Rust `PreToolUse` guardrail evaluator (`evaluate_hook_stdin`) reading JSON from `stdin` (no truncation) | `plinth-adapters/hooks` |
+| `I3-02` | `plinth hook-check` CLI command exiting with exact code `2` + reason on `stderr` when blocked, `0` when allowed | `plinth-cli` |
+| `I3-03` | Block agent self-modification of protected environment paths (`~/.plinth`, `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`) in bash commands | `plinth-adapters/hooks` |
+| `I3-04` | Block destructive filesystem commands (`rm -rf /`, `rm -rf ~`, `rm -rf $HOME`) including path/wrapper evasion (`/bin/rm`, `env rm`, `nohup rm`) | `plinth-adapters/hooks` |
+| `I3-05` | Block interpreter-based destructive bypasses (`python3 -c ... rmtree`, `perl -e ... unlink`, `node -e ... rmSync`) | `plinth-adapters/hooks` |
+| `I3-06` | Block obfuscated execution (`base64 -d \| sh/bash`, `curl ... \| sh/bash`, `wget ... \| sh/bash`) | `plinth-adapters/hooks` |
+| `I3-07` | Block destructive git commands (`git push --force` / `-f`, `git reset --hard`, `git clean -fd`) | `plinth-adapters/hooks` |
+| `I3-08` | Block secret-file exfiltration via Bash (`cat .env`, `cat ~/.ssh/id_rsa`, `grep ... .env`) closing the Claude Read/Bash tool-mismatch gap | `plinth-adapters/hooks` |
+| `I3-09` | Block `Write`/`Edit` tool calls targeting protected Plinth/harness guardrail paths (`tool_input.file_path` / `path`) | `plinth-adapters/hooks` |
+| `I3-10` | Configurable `GuardrailsSpec` in `env.toml` (allow extra custom `blocked_patterns`, `protected_paths`, `allow_force_push` toggle) | `plinth-core/manifest` |
+| `I3-11` | Static hook linter: detect `exit 1` without `exit 2` in referenced hook scripts (`exit_code_trap`) | `plinth-adapters/hooks` |
+| `I3-12` | Static hook linter: detect `$TOOL_INPUT` env var usage in Codex hooks (`stdin_vs_env_trap`) | `plinth-adapters/hooks` |
+| `I3-13` | Static hook linter: detect broad `Bash(*)` in Claude `permissions.allow` overriding `deny`/`ask` (`allow_overrides_deny`) | `plinth-adapters/hooks` |
+| `I3-14` | Static hook linter: detect dangerous `permissionDecision: "allow"` or `hasTrustDialogHooksAccepted` in settings/hooks | `plinth-adapters/hooks` |
+| `I3-15` | Static hook linter: verify referenced hook script files exist, are executable, and warn if world/group-writable (`hook_script_writable`) | `plinth-adapters/hooks` |
+| `I3-16` | Inspect Codex `hooks.json` vs `config.toml` `[hooks.state.*]` count & missing trust entries (`codex_hook_trust`) | `plinth-adapters/hooks` |
+| `I3-17` | Integrate all hook security & correctness lints into `plinth audit` | `plinth-adapters/harnesses` |
+| `I3-18` | Add `plinth hooks audit` and `plinth hooks generate-guard` (outputs ready-to-wire `PreToolUse` JSON snippet pointing to `plinth hook-check`) | `plinth-cli` |
+| `I3-19` | Add `GET /api/hooks` HTTP endpoint returning hook lint & guardrail policy report | `plinth-server` |
+| `I3-20` | Automated integration test suite covering all 20 Iteration 3 specs (including real `exit 2` subprocess check) | `plinth-cli/tests` |

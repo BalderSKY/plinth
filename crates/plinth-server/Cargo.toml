@@ -1,0 +1,19 @@
+[package]
+name = "plinth-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+plinth-core = { path = "../plinth-core" }
+plinth-adapters = { path = "../plinth-adapters" }
+plinth-guard = { path = "../plinth-guard" }
+anyhow.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+staged=$(git diff --cached --name-only)
+
+if echo "$staged" | grep -q '^web/'; then
+  echo "[pre-commit] Running web typecheck, inline-handler check, and differential tests..."
+  (cd web && bun run check)
+fi
+
+if echo "$staged" | grep -q '^crates/'; then
+  echo "[pre-commit] Running cargo check --workspace..."
+  cargo check --workspace
+fi

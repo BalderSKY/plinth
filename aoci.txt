@@ -1,0 +1,7 @@
+#AOCI-ROOT-MANIFEST: 1
+#Format-Version: cognition-volumes/v1
+#Locale: zh-CN
+#Project: Plinth（原Substrate）是不可变人机AI环境控制面与MCP网关，由6个Rust Crate与嵌入式2D Web控制台构成，将单一env.toml投影至Claude/Codex/Antigravity/OMP/Pi，提供防漂移自愈、原子回滚、并发20工具MCP网关、技能自演进及多仓治理。
+#Global-Invariants: 1) 双轨投影幂等：ClassA走0444只读CAS软链，ClassB字段级无损补丁且遇损坏JSON/TOML拒绝覆盖；2) 网关默认KV-Cache前缀稳定(prefix_stable_mode=true)且未钉版/写越权强制降级人工提案，20工具覆盖技能全库检索/冷读埋点/安全自演进；3) 写API强制回环CORS/Origin守卫并带expected_revision防409覆盖，SQLite启用WAL与busy_timeout=5000；4) Web控制台由rust-embed固化web/dist且零Three.js，内联事件全量导出至window；5) mcp-serve禁写stdout，Hook拦截须以exit 2退出，透明兼容~/.substrate回退。
+#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
+#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

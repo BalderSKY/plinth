@@ -1,0 +1,16 @@
+[package]
+name = "plinth-adapters"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+plinth-core = { path = "../plinth-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+uuid.workspace = true

@@ -13,10 +13,10 @@
 
 | ID | Spec | Module |
 | :--- | :--- | :--- |
-| `I9-01` | Add `POST /api/mcp/{name}/toggle` endpoint to enable/disable an MCP server, persist `env.toml`, reload guard, and apply | `substrate-server` |
-| `I9-02` | Add `GET /api/manifest/toml` returning raw TOML string of `env.toml` | `substrate-server` |
-| `I9-03` | Add `PUT /api/manifest/toml` parsing & validating TOML via `EnvManifest::validate()` before saving (rejecting invalid TOML with HTTP 400) | `substrate-server` |
-| `I9-04` | Support optional persistent `SUBSTRATE_WEB_TOKEN` auth guard (`X-Substrate-Token` or `Authorization: Bearer`) on mutating API routes without cycling across restarts | `substrate-server` |
+| `I9-01` | Add `POST /api/mcp/{name}/toggle` endpoint to enable/disable an MCP server, persist `env.toml`, reload guard, and apply | `plinth-server` |
+| `I9-02` | Add `GET /api/manifest/toml` returning raw TOML string of `env.toml` | `plinth-server` |
+| `I9-03` | Add `PUT /api/manifest/toml` parsing & validating TOML via `EnvManifest::validate()` before saving (rejecting invalid TOML with HTTP 400) | `plinth-server` |
+| `I9-04` | Support optional persistent `PLINTH_WEB_TOKEN` auth guard (`X-Plinth-Token` or `Authorization: Bearer`) on mutating API routes without cycling across restarts | `plinth-server` |
 | `I9-05` | Multi-tab Web Console navigation (`Overview`, `MCP Servers`, `Skills & Budget`, `Hooks & Audit`, `Snapshots & GC`, `Manifest Editor`) | `web/src/App.jsx` |
 | `I9-06` | Structured loading skeleton state eliminating blank `null` flash on initial fetch | `web/src/App.jsx` |
 | `I9-07` | Custom in-app confirmation banner replacing native `window.confirm()` for Rollback & GC | `web/src/App.jsx` |
@@ -31,5 +31,5 @@
 | `I9-16` | Portable Bundle 1-click download (`Export Redacted Bundle` triggering `/api/bundle/export`) | `web/src/App.jsx` |
 | `I9-17` | Automatic WebSocket reconnection with backoff on daemon restart | `web/src/App.jsx` |
 | `I9-18` | Responsive layout & accessible ARIA labels on controls/tabs | `web/src/styles.css`, `web/src/App.jsx` |
-| `I9-19` | Expose `build_router(state)` publicly from `substrate-server` for zero-port-conflict integration testing | `substrate-server` |
-| `I9-20` | Automated integration test suite covering HTTP API endpoints (toggle MCP, manifest TOML validation/save, guard pause/resume, snapshots, auth token) | `substrate-cli/tests` |
+| `I9-19` | Expose `build_router(state)` publicly from `plinth-server` for zero-port-conflict integration testing | `plinth-server` |
+| `I9-20` | Automated integration test suite covering HTTP API endpoints (toggle MCP, manifest TOML validation/save, guard pause/resume, snapshots, auth token) | `plinth-cli/tests` |

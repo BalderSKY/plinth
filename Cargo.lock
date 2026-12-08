@@ -919,6 +919,104 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plinth-adapters"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hex",
+ "plinth-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml",
+ "toml_edit",
+ "uuid",
+]
+
+[[package]]
+name = "plinth-cli"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "hex",
+ "plinth-adapters",
+ "plinth-core",
+ "plinth-guard",
+ "plinth-runtime",
+ "plinth-server",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "plinth-core"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "plinth-guard"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "notify",
+ "plinth-adapters",
+ "plinth-core",
+ "serde",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "plinth-runtime"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "plinth-adapters",
+ "plinth-core",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "plinth-server"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "mime_guess",
+ "plinth-adapters",
+ "plinth-core",
+ "plinth-guard",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tower-http",
+ "tracing",
+]
+
+[[package]]
 name = "ppv-lite86"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1263,92 +1361,6 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
-
-[[package]]
-name = "substrate-adapters"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "substrate-core",
- "toml",
- "toml_edit",
- "uuid",
-]
-
-[[package]]
-name = "substrate-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "clap",
- "hex",
- "serde_json",
- "sha2 0.10.9",
- "substrate-adapters",
- "substrate-core",
- "substrate-guard",
- "substrate-server",
- "tempfile",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "substrate-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "hex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror",
- "toml",
- "uuid",
-]
-
-[[package]]
-name = "substrate-guard"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "notify",
- "serde",
- "substrate-adapters",
- "substrate-core",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "substrate-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "mime_guess",
- "rust-embed",
- "serde",
- "serde_json",
- "substrate-adapters",
- "substrate-core",
- "substrate-guard",
- "tokio",
- "toml",
- "tower-http",
- "tracing",
-]
 
 [[package]]
 name = "syn"

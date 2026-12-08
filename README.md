@@ -1,118 +1,100 @@
-# Substrate
+# Plinth v1.0
 
-> **First Principle: Anything an Agent cannot alter is its Environment.**  
-> **第一性原理：Agent 无法改变的即是环境。**
+**Immutable Human-Agent Environment Control Plane & MCP Gateway** — compile a single declarative `env.toml` manifest into deterministic configurations across AI coding harnesses, guard against out-of-band drift with atomic CAS snapshots, and let Agents autonomously discover, lease, and evolve MCP tools and Skills under strict security guardrails.
 
-**Substrate** is an immutable, single-binary Rust + embedded React 19 **Agent Environment Control Plane** that unifies MCP servers, rules, skills, hooks, and drift protection across multiple AI coding harnesses (**Claude Code**, **Codex CLI**, **Antigravity**, **OMP**, and **Pi Agent**) from a single declarative manifest (`~/.substrate/env.toml`).
+> Single Rust binary · Zero external runtime dependencies · Embedded 2D Web Console (`~90 kB` gzipped) · MIT Licensed
 
----
+## Why Plinth?
 
-## Why Substrate?
+Running multiple AI coding CLIs (**Claude Code**, **Codex CLI**, **Antigravity**, **OMP**, **Pi**) quickly causes config drift, duplicated skills, plaintext secret leaks, and startup context bloat from dozens of eager MCP servers.
 
-Modern AI coding agents scatter configs across incompatible JSON/TOML/YAML files (`~/.claude.json`, `~/.codex/config.toml`, `~/.gemini/antigravity/mcp_config.json`, `~/.omp/agent/mcp.json`, `~/.pi/agent/settings.json`), mix static configuration with high-frequency runtime state, silently ignore shadow configs, and can even modify their own guardrails.
+Plinth gives your machine one immutable foundation (`~/.plinth/env.toml`):
 
-Substrate solves this by enforcing a strict **Class A (Static Immutable) vs. Class B (Runtime Writable)** boundary:
+- **Dual-Track Deterministic Projection**:
+  - **Class A (Immutable)**: Content-addressed `0444` read-only symlinks in `~/.plinth/store/` so stray tools cannot silently corrupt managed rules, hooks, or MCP configs.
+  - **Class B (Lossless Field Patch)**: Key-order-preserving JSON and CST-preserving TOML patching (`toml_edit`) that keeps comments and unmanaged runtime tables intact — and refuses to overwrite malformed files.
+- **Hybrid Hot-Swap MCP Gateway (`plinth mcp-serve`, 20 tools)**:
+  - **KV-Cache Prefix-Stable by default** (`prefix_stable_mode = true`): keep startup tool lists minimal (`hotbar`) while giving Agents full on-demand access to every enabled MCP server via `plinth_tool_search` and `plinth_tool_invoke` (with per-`(server, cwd)` process isolation).
+  - **Autonomous Skill Discovery & Self-Evolution**: `plinth_skill_search` (searches active + vaulted skills), `plinth_skill_read` (on-demand reads with cross-harness telemetry into SQLite `StateDb`), and `plinth_skill_evolve` (creates/updates vaulted skills with frontmatter, secret, and security scanning + atomic snapshots).
+  - **Session Leases & Proposals**: Agents mount time-bounded `read_only` MCP leases (`persist = false`) without mutating `env.toml`; unpinned runners and privilege escalations automatically downgrade to human approval proposals.
+- **Multi-Harness Skill Vault Sync**: Projects active skills from `~/.agents/skills-vault/` across `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, and `~/.omp/agent/skills` with canonical symlink deduplication (zero duplicate warnings).
+- **Real-Time Drift Guard & Atomic Rollback**: `notify` watcher with tiered policy precedence, oscillation circuit breakers, and byte-exact rollback (`plinth rollback`).
+- **Native PreToolUse Guardrails (`plinth hook-check`)**: Deterministic exit-2 interceptor blocking destructive filesystem commands, force pushes, self-modification, and secret exfiltration.
+- **Embedded 2D Avionics Console**: 10 light/dark themes (default `braun-alabaster`), live `/api/v1/*` + `/ws/events` sync, optimistic concurrency (`409 REVISION_CONFLICT`), Workspaces Governance, and Prompt Launchpad.
 
-- **Single Source of Truth (`~/.substrate/env.toml`)**: Declare MCP servers, rules, skills, profiles, guardrails, and drift policies once.
-- **Content-Addressed Immutable Store (CAS)**: Managed payloads are stored read-only (`0555` dirs / `0444` files) in `~/.substrate/store/<sha256>` and projected transactionally.
-- **Comment-Preserving Surgical Patching**: Uses `toml_edit` for TOML and surgical key-level JSON patching (e.g. managing only `mcpServers` in `~/.claude.json` while leaving `projects` and runtime caches untouched).
-- **Real-Time Drift Guard & Circuit Breaker**: Parent-directory `inotify` watcher catches `write`, `chmod +w`, `atomic rename`, and `unlink+recreate`, auto-healing from CAS with a 5-heals/10s circuit breaker.
-- **Exit-2 PreToolUse Guardrails & EROFS Sandbox**: Native `substrate hook-check` blocks self-modification, destructive filesystem commands, force pushes, and secret exfiltration with Exit Code 2; `substrate exec` wraps high-risk sessions in an unprivileged `unshare -r -m` read-only bind-mount sandbox.
-- **Embedded React 19 Web Console**: Bundled directly into the ~11 MB binary via `rust-embed` (`http://127.0.0.1:4242`).
-- **Magpie & `skills.sh` Coexistence**: Clean ownership split and coordination protocol with zero control-plane oscillation.
+## Quick Start
 
----
+### Install (Linux & macOS)
 
-## Architecture
+```bash
+curl -fsSL https://raw.githubusercontent.com/BalderSKY/plinth/main/install.sh | sh
+```
 
-5-crate Rust workspace + embedded React 19 UI:
+Or build from source (requires Rust stable + Bun):
 
-| Crate / Dir | Responsibility |
+```bash
+cd web && bun install --frozen-lockfile && bun run build
+cd .. && cargo install --path crates/plinth-cli
+```
+
+### Initialize & Run
+
+```bash
+# Import existing local harness configs into ~/.plinth/env.toml (secret-sanitized)
+plinth init --import-local
+
+# Validate, preview diff, and apply deterministic projections
+plinth validate
+plinth plan
+plinth apply
+
+# Audit startup token budget, skill bloat, hooks, and shadow configs
+plinth audit
+plinth doctor
+
+# Start Drift Guard + embedded 2D Web Console (http://127.0.0.1:4242)
+plinth daemon --auto-port
+
+# Or run as a systemd --user service (Linux / WSL2)
+plinth service systemd --addr 127.0.0.1:4242 > ~/.config/systemd/user/plinth.service
+systemctl --user daemon-reload && systemctl --user enable --now plinth.service
+```
+
+### Migrating from Legacy `substrate` / Pre-v1.0 Manifests
+
+Plinth transparently falls back to `~/.substrate` if `~/.plinth` does not exist yet (and honors `SUBSTRATE_WEB_TOKEN` / `SUBSTRATE_DATA_DIR` fallbacks). To convert legacy flat fields to canonical v1.0 grouped `[budget]` and `[agent]` tables (with automatic `.pre-v1.bak` backup):
+
+```bash
+plinth migrate --dry-run
+plinth migrate
+```
+
+## Security Model (Defense-in-Depth)
+
+- **Loopback-Only Web API**: `plinth daemon` binds to `127.0.0.1` by default, restricts CORS strictly to loopback origins (`127.0.0.1` / `localhost` / `[::1]`), and rejects cross-origin `Origin` headers on write endpoints with `403 Forbidden`. Set `PLINTH_WEB_TOKEN` to require bearer / `x-plinth-token` authentication on all write routes.
+- **Guardrails + Atomic Rollback**: `plinth hook-check` and `plinth_skill_evolve` provide deterministic static checks, plaintext secret rejection, audit trails, and byte-exact rollback snapshots. Treat static checks as defense-in-depth alongside OS-level isolation (`plinth exec` unprivileged Linux RO bind-mount sandbox).
+
+## Optional Integrations
+
+Plinth works standalone with Claude Code, Codex CLI, Antigravity, OMP, and Pi. When present on the host, it also offers optional zero-config integration with:
+- **AOCI** (`plinth workspace aoci` / per-repo `--repo <cwd>` gateway isolation)
+- **Matt Pocock Skills / pstack** (`plinth workspace bootstrap --matt`)
+- **Magpie** (read-only coexistence & overlap detection in `plinth doctor` / `plinth audit`)
+
+## Workspace Architecture
+
+| Crate | Responsibility |
 | :--- | :--- |
-| `crates/substrate-core` | Manifest schema (`env.toml`), CAS `0555/0444` store, SQLite WAL snapshots & byte-level rollback, workspace/profile resolution |
-| `crates/substrate-adapters` | Per-harness compilers (Claude, Codex, Antigravity, OMP, Pi), surgical JSON/TOML/YAML patchers, MCP JSON-RPC 2.0 probe, `doctor` & `audit` |
-| `crates/substrate-guard` | Parent-dir `inotify` drift watcher, circuit breaker, native Exit-2 `hook-check` guardrail, `unshare -r -m` RO sandbox |
-| `crates/substrate-server` | Localhost Axum REST + WebSocket API (`/api/*`, `/ws/events`) with `rust-embed` React 19 Web Console |
-| `crates/substrate-cli` | Single-binary CLI entry point (`substrate`) + 28 integration/verification tests |
-| `web/` | React 19 + Vite Web Console (6 tabs: Overview, Plan/Diff, MCP Health, Drift Events, Snapshots/Rollback, Doctor) |
-| `docs/` | Design doc, 10 iterations × 20 specs (200 specs total), 2D showcase, and interactive Three.js 3D Mecha Bay Assembler |
+| `plinth-core` | Domain types, `env.toml` v1.0 schema & migration, SQLite WAL `StateDb`, `0555`/`0444` CAS store, working-set trace mining |
+| `plinth-adapters` | `HarnessAdapter` trait & registry, `ProjectionEngine`, skills vault sync/search/read/evolve, hooks linter, doctor, audit, bundle, workspaces |
+| `plinth-guard` | Filesystem `DriftGuard` watcher, debounce, circuit breakers, Linux `unshare` RO sandbox |
+| `plinth-runtime` | Concurrent 20-tool Agent MCP Server (`plinth mcp-serve`) & Multiplexing Gateway (`gateway`) |
+| `plinth-server` | Axum `/api/v1/*` + `/ws/events` API server (loopback CORS guard) & embedded 2D `web/dist` console |
+| `plinth-cli` | Single `plinth` binary entrypoint |
 
-### Interactive Visualizations
+## Documentation & License
 
-- **3D Cel-Shaded Mecha Bay Assembler & Per-Tool Manual**: Open [`docs/substrate-mecha-bay-3d.html`](docs/substrate-mecha-bay-3d.html) in any browser (100% offline, inlined Three.js) to inspect all 20 hardpoints, toggle loadouts (`Lean` / `Full` / `Hardened + EROFS`), monitor startup token budgets, and synthesize a live `env.toml`.
-- **2D Interactive Showcase**: [`docs/substrate-showcase.html`](docs/substrate-showcase.html).
-
----
-
-## Quickstart
-
-### Build from Source
-
-```bash
-# 1. Build embedded React 19 Web Console (Bun or npm)
-cd web && bun install && bun run build && cd ..
-
-# 2. Build optimized single binary
-cargo build --release
-ln -sf "$(pwd)/target/release/substrate" ~/.local/bin/substrate
-```
-
-### 4-Step Workflow
-
-```bash
-# 1. Import existing local harness configs into ~/.substrate/env.toml
-substrate init --import-local
-
-# 2. Validate schema, secrets, and hook JSON
-substrate validate
-
-# 3. Preview 3-way diff across all harnesses (dry-run, no writes)
-substrate plan
-
-# 4. Snapshot + transactionally apply to all configured harnesses
-substrate apply
-```
-
-### Daily Operations
-
-```bash
-# Start background inotify drift guard + embedded React Web Console (http://127.0.0.1:4242)
-substrate daemon
-
-# Healthcheck & live JSON-RPC 2.0 MCP probe (detects stdout pollution & latency)
-substrate mcp --probe
-
-# Inspect skills, token budget, and environment audit
-substrate skills
-substrate audit
-substrate doctor
-
-# Switch profiles (e.g., lean vs default)
-substrate profile list
-substrate profile use lean && substrate apply
-
-# Generate Exit-2 PreToolUse guardrail hook & run high-risk sessions in RO sandbox
-substrate hooks generate-guard
-substrate exec -- claude
-
-# Byte-level rollback to previous snapshot
-substrate rollback
-```
-
-> Tip: Every command supports `--home /tmp/test-home` for isolated dry-run testing and `--json` for machine-readable output.
-
----
-
-## Testing & Verification
-
-```bash
-cargo test --workspace
-```
-
-All **28 integration & adversarial verification tests** pass (0 warnings), covering CAS immutability, atomic rename drift healing, circuit-breaker stability, surgical JSON/TOML round-trips, Exit-2 guardrails, snapshot rollbacks, Web API endpoints, and `doctor` diagnostics.
-
----
-
-## License
-
-MIT
+- [CONTEXT.md](./CONTEXT.md) — Canonical domain glossary & runtime traps
+- [docs/v1.0-spec.md](./docs/v1.0-spec.md) — v1.0 product & architecture specification
+- [docs/api-v1.schema.json](./docs/api-v1.schema.json) — Machine-checked `/api/v1/*` JSON Schema
+- [LICENSE](./LICENSE) — MIT License

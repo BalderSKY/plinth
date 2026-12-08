@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Style 01 — Linear Precision Dark Matrix · Plinth</title>
+<style>
+  :root {
+    --bg: #0b0d11; --bg2: #11141b; --bg3: #171b24; --line: #232836; --line-hi: #343c52;
+    --text: #eef1f7; --muted: #8b95a7; --dim: #5c6578;
+    --blue: #5e8bff; --green: #2fd07b; --amber: #f5a524; --red: #f05252; --cyan: #38bdf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; line-height: 1.45; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 1px solid var(--line); border-radius: 6px; transition: .12s ease; }
+  button:hover { border-color: var(--line-hi); background: var(--bg3); }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* Topbar */
+  .topbar { height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--bg2); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .02em; }
+  .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, #5e8bff, #38bdf8); display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #07101d; }
+  .pill { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--bg); }
+  .pill.ok { border-color: rgba(47,208,123,.35); color: var(--green); background: rgba(47,208,123,.08); }
+  .pill.warn { border-color: rgba(245,165,36,.35); color: var(--amber); background: rgba(245,165,36,.08); }
+  .pill.err { border-color: rgba(240,82,82,.4); color: var(--red); background: rgba(240,82,82,.1); }
+  .pill.cyan { border-color: rgba(56,189,248,.4); color: var(--cyan); background: rgba(56,189,248,.1); }
+
+  .scenarios { display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--line); }
+  .scenarios button { border: none; padding: 4px 10px; font-size: 12px; color: var(--muted); border-radius: 5px; }
+  .scenarios button.active { background: var(--bg3); color: var(--text); font-weight: 500; }
+
+  .hud-right { display: flex; align-items: center; gap: 10px; }
+  .budget { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 12px; }
+  .bar { width: 84px; height: 5px; background: #1e2433; border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--green); transition: width .2s; }
+  .btn-primary { background: var(--blue); border-color: var(--blue); color: #071022; font-weight: 600; padding: 5px 12px; }
+  .btn-primary:hover { background: #7aa0ff; border-color: #7aa0ff; }
+  .btn-sm { padding: 4px 9px; font-size: 12px; }
+  .kbd { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border: 1px solid var(--line-hi); border-radius: 4px; color: var(--muted); background: var(--bg2); }
+
+  /* Banners */
+  .banner { padding: 8px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; flex-shrink: 0; }
+  .banner.crisis { background: rgba(240,82,82,.1); border-color: rgba(240,82,82,.35); }
+  .banner.coop { background: rgba(56,189,248,.07); border-color: rgba(56,189,248,.3); }
+  .banner-items { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .coop-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line-hi); background: var(--bg2); }
+
+  /* Filter Toolbar */
+  .toolbar { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
+  .toolbar-left { display: flex; align-items: center; gap: 8px; }
+  .search { width: 260px; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; color: var(--text); font-size: 12px; outline: none; }
+  .search:focus { border-color: var(--blue); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: none; border-right: 1px solid var(--line); border-radius: 0; padding: 4px 10px; font-size: 12px; color: var(--muted); }
+  .seg button:last-child { border-right: none; }
+  .seg button.active { background: rgba(94,139,255,.16); color: #bcd0ff; }
+  .profiles { display: flex; align-items: center; gap: 6px; }
+  .prof-btn { padding: 4px 9px; font-size: 12px; color: var(--muted); }
+  .prof-btn.active { border-color: var(--green); color: var(--green); background: rgba(47,208,123,.09); }
+
+  /* Workspace */
+  .workspace { flex: 1; display: flex; overflow: hidden; position: relative; }
+  .table-wrap { flex: 1; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { position: sticky; top: 0; background: var(--bg2); border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; z-index: 2; }
+  tbody tr { border-bottom: 1px solid #181c26; cursor: pointer; }
+  tbody tr:hover { background: rgba(255,255,255,.025); }
+  tbody tr.selected { background: rgba(94,139,255,.09); }
+  td { padding: 9px 12px; vertical-align: middle; }
+  .name-cell { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  .tag { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line-hi); color: var(--muted); }
+  .tag.mcp { border-color: rgba(94,139,255,.4); color: #9ab7ff; }
+  .tag.skill { border-color: rgba(167,139,250,.4); color: #c4b5fd; }
+  .tag.lease { border-color: rgba(56,189,248,.5); color: var(--cyan); background: rgba(56,189,248,.12); }
+  .tag.err { border-color: rgba(240,82,82,.5); color: var(--red); background: rgba(240,82,82,.12); }
+  .tag.warn { border-color: rgba(245,165,36,.5); color: var(--amber); background: rgba(245,165,36,.12); }
+  .desc { color: var(--muted); font-size: 12px; max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell-btn { width: 26px; height: 24px; display: inline-grid; place-items: center; font-family: var(--mono); font-size: 12px; border-radius: 5px; }
+  .cell-btn.on { border-color: rgba(47,208,123,.4); color: var(--green); background: rgba(47,208,123,.1); }
+  .cell-btn.drift { border-color: rgba(240,82,82,.5); color: var(--red); background: rgba(240,82,82,.12); }
+  .cell-btn.lease { border-color: rgba(56,189,248,.5); color: var(--cyan); background: rgba(56,189,248,.14); }
+  .cell-btn.off { border-color: transparent; color: var(--dim); }
+  .cell-btn.off:hover { border-color: var(--line-hi); color: var(--muted); }
+
+  /* Right Progressive Disclosure Drawer */
+  .drawer { width: 340px; border-left: 1px solid var(--line); background: var(--bg2); padding: 16px; display: none; flex-direction: column; gap: 14px; overflow-y: auto; flex-shrink: 0; }
+  .drawer.open { display: flex; }
+  .drawer-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 6px 10px; font-size: 12px; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+  .code-box { font-family: var(--mono); font-size: 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; color: #b7c4dc; white-space: pre-wrap; }
+
+  /* Empty State */
+  .empty { flex: 1; display: grid; place-items: center; padding: 40px; }
+  .empty-card { max-width: 520px; width: 100%; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 28px; text-align: center; }
+  .empty-card h2 { font-size: 18px; margin-bottom: 8px; }
+  .empty-card p { color: var(--muted); margin-bottom: 18px; }
+  .empty-actions { display: flex; justify-content: center; gap: 10px; margin-bottom: 16px; }
+  .safety-note { font-size: 11px; color: var(--green); background: rgba(47,208,123,.08); border: 1px solid rgba(47,208,123,.25); padding: 6px 10px; border-radius: 6px; display: inline-block; }
+
+  /* Command Palette Modal */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: none; place-items: start center; padding-top: 12vh; z-index: 50; }
+  .modal-bg.open { display: grid; }
+  .palette { width: 520px; max-width: 92vw; background: var(--bg2); border: 1px solid var(--line-hi); border-radius: 10px; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,.6); }
+  .palette input { width: 100%; padding: 13px 16px; background: transparent; border: none; border-bottom: 1px solid var(--line); color: var(--text); font-size: 14px; outline: none; }
+  .pal-list { max-height: 280px; overflow: auto; padding: 6px; }
+  .pal-item { padding: 8px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+  .pal-item:hover { background: var(--bg3); }
+  .footer { height: 28px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--bg2); display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); flex-shrink: 0; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">S</div>
+      <span>PLINTH</span>
+      <span class="pill mono">v1.0 · rev-7b0310</span>
+      <span class="pill ok" title="WebSocket 实时同步已连接，每次写入前自动创建 Snapshot 备份">● LIVE · 自动快照兜底</span>
+    </div>
+    <div class="scenarios" id="scenarios">
+      <button data-s="empty">新手空态</button>
+      <button data-s="daily" class="active">日常态</button>
+      <button data-s="crisis">漂移危机</button>
+      <button data-s="coop">Agent 协同</button>
+    </div>
+    <div class="hud-right">
+      <div class="budget" title="启动上下文 Token 预算与工具数水位">
+        <span class="mono" id="budgetText">2,946 / 12,000t</span>
+        <div class="bar"><i id="budgetBar" style="width:24%"></i></div>
+        <span class="mono" style="color:var(--muted)" id="toolCount">64T</span>
+      </div>
+      <button class="btn-sm" onclick="togglePalette()">命令面板 <span class="kbd">⌘K</span></button>
+      <button class="btn-primary btn-sm" onclick="toast('已创建 Snapshot #42 并原子写入 4 个宿主')">Apply 写入</button>
+      <button class="btn-sm" onclick="toast('已无损回滚至 Snapshot #41')">回档</button>
+    </div>
+  </header>
+
+  <div id="bannerHost"></div>
+
+  <div class="toolbar" id="toolbar">
+    <div class="toolbar-left">
+      <input class="search" id="search" placeholder="筛选能力、宿主或告警... (按 / 聚焦)" oninput="render()" />
+      <div class="seg" id="kindFilter">
+        <button data-k="all" class="active">全部</button>
+        <button data-k="mcp">MCP</button>
+        <button data-k="skill">Skill</button>
+        <button data-k="alert">告警</button>
+      </div>
+    </div>
+    <div class="profiles">
+      <span style="font-size:11px;color:var(--muted)">Profile:</span>
+      <button class="prof-btn active" onclick="switchProfile(this,'default')">default</button>
+      <button class="prof-btn" onclick="switchProfile(this,'lean')">精简日常</button>
+      <button class="prof-btn" onclick="switchProfile(this,'research')">深度调研</button>
+    </div>
+  </div>
+
+  <main class="workspace" id="workspace"></main>
+
+  <footer class="footer">
+    <span>Style 01 · Linear Precision Matrix（Overview First · Direct Manipulation 宿主直切 · Progressive Disclosure 右侧抽屉 · ⌘K Command Palette）</span>
+    <span id="statusMsg">提示：点击任意宿主格可直接切换投影；点击行展开右侧详情抽屉</span>
+  </footer>
+
+  <div class="modal-bg" id="paletteBg" onclick="if(event.target===this)togglePalette()">
+    <div class="palette">
+      <input id="palInput" placeholder="输入动作、能力名或 Profile（如 apply / rollback / playwright）..." oninput="renderPalette()" />
+      <div class="pal-list" id="palList"></div>
+    </div>
+  </div>
+
+<script>
+const HOSTS = ['CLAUDE', 'CODEX', 'AGY', 'OMP'];
+const BASE_ITEMS = [
+  { id:'codegraph', name:'CodeGraph', kind:'mcp', transport:'stdio', tokens:450, tools:12, desc:'符号级调用图、依赖影响分析与语义检索', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'', pinned:true },
+  { id:'context7', name:'Context7', kind:'mcp', transport:'http', tokens:350, tools:6, desc:'最新库文档与版本精确 API 查询', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'', pinned:true },
+  { id:'searchcode', name:'SearchCode', kind:'mcp', transport:'http', tokens:350, tools:6, desc:'跨仓库代码搜索与符号引用定位', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'', pinned:false },
+  { id:'normify', name:'Normify', kind:'mcp', transport:'stdio', tokens:450, tools:12, desc:'规范驱动模块树与依赖契约校验', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'', pinned:false },
+  { id:'plinth', name:'plinth', kind:'mcp', transport:'stdio', tokens:450, tools:10, desc:'Plinth 自控控制面（受保护锁定）', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'LOCKED', pinned:false },
+  { id:'playwright', name:'Playwright', kind:'mcp', transport:'stdio', tokens:450, tools:12, desc:'无头浏览器自动化与视觉回归截图', hosts:{CLAUDE:0,CODEX:0,AGY:0,OMP:0}, alert:'', pinned:false },
+  { id:'tdd', name:'test-driven-development', kind:'skill', transport:'skill', tokens:17, tools:0, desc:'先写失败测试再写实现代码的工程工作流', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'', pinned:false },
+  { id:'debugging', name:'systematic-debugging', kind:'skill', transport:'skill', tokens:17, tools:0, desc:'结构化根因定位与最小复现验证工作流', hosts:{CLAUDE:1,CODEX:1,AGY:1,OMP:1}, alert:'WARNING', pinned:false },
+];
+
+let scenario = 'daily', kind = 'all', selectedId = 'codegraph';
+let items = structuredClone(BASE_ITEMS);
+
+function setScenario(s) {
+  scenario = s;
+  document.querySelectorAll('#scenarios button').forEach(b => b.classList.toggle('active', b.dataset.s === s));
+  items = structuredClone(BASE_ITEMS);
+  if (s === 'crisis') {
+    items[0].alert = 'DRIFTED';
+    items[2].alert = 'SEALED';
+    items[3].alert = 'MISSING_ENV';
+  }
+  if (s === 'coop') {
+    items.unshift({ id:'postgres_mcp', name:'postgres_mcp', kind:'mcp', transport:'stdio', tokens:380, tools:8, desc:'Agent 临时租约 · Inspect migration schema', hosts:{CLAUDE:2,CODEX:0,AGY:0,OMP:0}, alert:'LEASE', pinned:true });
+    selectedId = 'postgres_mcp';
+  } else {
+    selectedId = 'codegraph';
+  }
+  render();
+}
+
+function toggleHost(id, h, e) {
+  e.stopPropagation();
+  const it = items.find(x => x.id === id);
+  if (!it || it.alert === 'LOCKED') return toast('plinth 为受保护核心能力，已锁定');
+  it.hosts[h] = it.hosts[h] ? 0 : 1;
+  toast(`已切换 ${it.name} -> ${h} 投影状态（按 Apply 写入磁盘）`);
+  render();
+}
+
+function render() {
+  const banner = document.getElementById('bannerHost');
+  const toolbar = document.getElementById('toolbar');
+  const ws = document.getElementById('workspace');
+
+  if (scenario === 'empty') {
+    banner.innerHTML = '';
+    toolbar.style.display = 'none';
+    document.getElementById('budgetText').textContent = '0 / 12,000t';
+    document.getElementById('budgetBar').style.width = '0%';
+    document.getElementById('toolCount').textContent = '0T';
+    ws.innerHTML = `<div class="empty"><div class="empty-card">
+      <div class="pill" style="display:inline-block;margin-bottom:12px">Empty-State Scaffolding · 0 能力原型态</div>
+      <h2>30 秒接入你的 AI 编码环境</h2>
+      <p>检测到本机已存在 <span class="mono">~/.claude.json</span> 与 <span class="mono">~/.codex/config.toml</span>。点击下方按钮一键导入并生成首个不可变快照，不会破坏现有配置。</p>
+      <div class="empty-actions">
+        <button class="btn-primary" style="padding:8px 16px" onclick="setScenario('daily')">一键导入本机宿主配置</button>
+        <button style="padding:8px 14px" onclick="setScenario('daily')">套用精简日常模板</button>
+      </div>
+      <div class="safety-note">✓ 安全兜底：每次 Apply 前自动写入 CAS Snapshot，1 秒无损回滚</div>
+    </div></div>`;
+    return;
+  }
+
+  toolbar.style.display = 'flex';
+  if (scenario === 'crisis') {
+    banner.innerHTML = `<div class="banner crisis"><div class="banner-items"><span class="pill err">CRISIS</span><strong>2 个宿主发生漂移 (CODEX, AGY) · 1 处熔断开启 (~/.codex/config.toml)</strong></div><div class="banner-items"><button class="btn-sm" onclick="setScenario('daily')">重置熔断并恢复</button><button class="btn-sm" onclick="toast('已回滚至最近健康快照')">一键回滚快照</button></div></div>`;
+  } else if (scenario === 'coop') {
+    banner.innerHTML = `<div class="banner coop"><div class="banner-items"><span class="pill cyan">MIXED-INITIATIVE</span><span class="coop-chip"><span class="mono">LEASE postgres_mcp (23m40s)</span><button class="btn-sm" onclick="toast('已将 postgres_mcp 转正写入 env.toml')">转正</button><button class="btn-sm" onclick="setScenario('daily')">撤销</button></span><span class="coop-chip"><span>提案：codex 请求启用 <b>playwright</b> (+450t)</span><button class="btn-sm" style="border-color:var(--green);color:var(--green)" onclick="toast('已批准提案并写入')">批准</button><button class="btn-sm" style="border-color:var(--red);color:var(--red)" onclick="toast('已拒绝提案')">拒绝</button></span></div></div>`;
+  } else {
+    banner.innerHTML = '';
+  }
+
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  const filtered = items.filter(it => {
+    if (kind === 'mcp' && it.kind !== 'mcp') return false;
+    if (kind === 'skill' && it.kind !== 'skill') return false;
+    if (kind === 'alert' && !it.alert) return false;
+    if (q && !(it.name + ' ' + it.desc + ' ' + it.alert).toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  const activeTokens = items.reduce((s, x) => s + (Object.values(x.hosts).some(Boolean) ? x.tokens : 0), 0);
+  const activeTools = items.reduce((s, x) => s + (Object.values(x.hosts).some(Boolean) ? x.tools : 0), 0);
+  document.getElementById('budgetText').textContent = `${activeTokens.toLocaleString()} / 12,000t`;
+  document.getElementById('budgetBar').style.width = `${Math.min(100, Math.round(activeTokens / 120))}%`;
+  document.getElementById('toolCount').textContent = `${activeTools}T`;
+
+  const sel = items.find(x => x.id === selectedId) || filtered[0];
+  const rows = filtered.map(it => {
+    const badge = it.alert === 'LEASE' ? `<span class="tag lease">LEASE</span>` :
+      it.alert === 'DRIFTED' || it.alert === 'SEALED' ? `<span class="tag err">${it.alert}</span>` :
+      it.alert ? `<span class="tag warn">${it.alert}</span>` : '';
+    const cells = HOSTS.map(h => {
+      const v = it.hosts[h];
+      const isDrift = scenario === 'crisis' && (h === 'CODEX' || h === 'AGY') && v;
+      const cls = isDrift ? 'drift' : v === 2 ? 'lease' : v ? 'on' : 'off';
+      const sym = isDrift ? '!' : v === 2 ? 'L' : v ? '✓' : '·';
+      return `<td><button class="cell-btn ${cls}" onclick="toggleHost('${it.id}','${h}',event)" title="点击直接切换 ${it.name} 在 ${h} 的投影">${sym}</button></td>`;
+    }).join('');
+    return `<tr class="${sel && sel.id === it.id ? 'selected' : ''}" onclick="selectedId='${it.id}';render()">
+      <td><div class="name-cell"><span>${it.name}</span><span class="tag ${it.kind}">${it.transport.toUpperCase()}</span>${badge}</div></td>
+      <td><div class="desc">${it.desc}</div></td>
+      <td class="mono" style="color:var(--muted)">${it.tokens}t · ${it.tools}T</td>
+      ${cells}
+      <td><button class="btn-sm" onclick="event.stopPropagation();toast('${it.name} 状态已切换')">${Object.values(it.hosts).some(Boolean) ? '停用' : '启用'}</button></td>
+    </tr>`;
+  }).join('');
+
+  ws.innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>能力与状态</th><th>功能说明</th><th>预算占用</th>${HOSTS.map(h=>`<th>${h}</th>`).join('')}<th>操作</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>
+  <aside class="drawer ${sel ? 'open' : ''}">
+    ${sel ? `
+      <div class="drawer-head">
+        <div><h3 style="font-size:15px">${sel.name}</h3><div style="color:var(--muted);font-size:12px;margin-top:2px">${sel.desc}</div></div>
+        <button class="btn-sm" onclick="selectedId=null;render()">×</button>
+      </div>
+      <div class="kv">
+        <span>类型</span><span class="mono">${sel.kind} / ${sel.transport}</span>
+        <span>预算占用</span><span class="mono">${sel.tokens} tokens · ${sel.tools} tools</span>
+        <span>状态</span><span class="mono">${sel.alert || 'HEALTHY'}</span>
+        <span>生效宿主</span><span class="mono">${HOSTS.filter(h=>sel.hosts[h]).join(', ') || '未投影'}</span>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">渐进披露 · 底层 env.toml 片段</div>
+        <div class="code-box">[mcp_servers.${sel.id}]
+enabled = ${Object.values(sel.hosts).some(Boolean)}
+transport = "${sel.transport}"
+harnesses = [${HOSTS.filter(h=>sel.hosts[h]).map(h=>`"${h.toLowerCase()}"`).join(', ')}]</div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:auto">
+        <button class="btn-primary btn-sm" style="flex:1" onclick="toast('已对 ${sel.name} 执行实时健康探针：OK (18ms)')">实测探针</button>
+        <button class="btn-sm" onclick="toast('已复制 CLI 命令')">复制 CLI</button>
+      </div>
+    ` : ''}
+  </aside>`;
+}
+
+function switchProfile(el, name) {
+  document.querySelectorAll('.prof-btn').forEach(b => b.classList.remove('active'));
+  el.classList.add('active');
+  toast(`已切换 Profile -> ${name}`);
+}
+function toast(msg) { document.getElementById('statusMsg').textContent = '✓ ' + msg; }
+
+const PAL_CMDS = [
+  { label:'Apply 写入所有宿主 (自动创建 Snapshot)', kbd:'⌘⏎', run:()=>toast('Apply 完成') },
+  { label:'Rollback 回滚到上一个 Snapshot', kbd:'⌘Z', run:()=>toast('已回滚至上一快照') },
+  { label:'切换到 新手空态 (Empty-State Scaffolding)', kbd:'1', run:()=>setScenario('empty') },
+  { label:'切换到 漂移危机态 (Drift Crisis)', kbd:'3', run:()=>setScenario('crisis') },
+  { label:'切换到 Agent 协同态 (Mixed-Initiative)', kbd:'4', run:()=>setScenario('coop') },
+];
+function togglePalette() {
+  const bg = document.getElementById('paletteBg');
+  bg.classList.toggle('open');
+  if (bg.classList.contains('open')) { document.getElementById('palInput').value=''; renderPalette(); document.getElementById('palInput').focus(); }
+}
+function renderPalette() {
+  const q = document.getElementById('palInput').value.toLowerCase();
+  const list = [...PAL_CMDS, ...items.map(it=>({ label:`查看能力：${it.name} (${it.desc})`, kbd:'Enter', run:()=>{ selectedId=it.id; render(); } }))]
+    .filter(c => c.label.toLowerCase().includes(q));
+  document.getElementById('palList').innerHTML = list.map((c,i)=>`<div class="pal-item" onclick="window._pal[${i}]();togglePalette()"><span>${c.label}</span><span class="kbd">${c.kbd}</span></div>`).join('');
+  window._pal = list.map(c=>c.run);
+}
+
+document.querySelectorAll('#scenarios button').forEach(b => b.onclick = () => setScenario(b.dataset.s));
+document.querySelectorAll('#kindFilter button').forEach(b => b.onclick = () => {
+  kind = b.dataset.k;
+  document.querySelectorAll('#kindFilter button').forEach(x => x.classList.toggle('active', x === b));
+  render();
+});
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); togglePalette(); }
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); document.getElementById('search').focus(); }
+  if (e.key === 'Escape') document.getElementById('paletteBg').classList.remove('open');
+});
+render();
+</script>
+</body>
+</html>

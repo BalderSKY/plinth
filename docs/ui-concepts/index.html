@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Plinth UI 概念画廊 · 5 种风格对比</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d1017; color: #eef2f8; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif; padding: 36px 28px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 26px; margin-bottom: 8px; }
+  .lead { color: #94a3b8; margin-bottom: 28px; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .card { background: #141925; border: 1px solid #242c40; border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: inherit; transition: .15s; }
+  .card:hover { border-color: #5e8bff; transform: translateY(-2px); }
+  .num { font-family: ui-monospace, monospace; font-size: 11px; color: #5e8bff; letter-spacing: .08em; }
+  .card h2 { font-size: 17px; }
+  .card p { font-size: 13px; color: #94a3b8; line-height: 1.55; flex: 1; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #1d2436; color: #cbd5e1; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Plinth 人机前端 · 5 种风格交互原型</h1>
+    <p class="lead">基于 Dual-Audience Control Plane UI、Progressive Disclosure、Mixed-Initiative、Desired vs Live Diff、Empty-State Scaffolding 与 Command Palette 原则构建，全部为离线单文件可交互 HTML。</p>
+    <div class="grid">
+      <a class="card" href="./01-linear-precision-matrix.html">
+        <span class="num">STYLE 01 · DARK OPS</span>
+        <h2>Linear Precision 矩阵控制台</h2>
+        <p>高密度暗色工程风。支持点击宿主格直接切换投影（Direct Manipulation）、右侧按需详情抽屉、⌘K 命令面板与 4 场景切换。</p>
+        <div class="tags"><span class="tag">Overview First</span><span class="tag">Direct Manipulation</span><span class="tag">⌘K Palette</span></div>
+      </a>
+      <a class="card" href="./02-light-studio-guided.html">
+        <span class="num">STYLE 02 · LIGHT STUDIO</span>
+        <h2>浅色明净引导工作台</h2>
+        <p>Vercel / Apple 浅色风。3 步新手引导冷启动、醒目自动快照安全盾、场景预设卡片（Recognition）与行内手风琴渐进披露。</p>
+        <div class="tags"><span class="tag">Empty-State Scaffolding</span><span class="tag">Novice-First</span><span class="tag">Recognition</span></div>
+      </a>
+      <a class="card" href="./03-gitops-desired-live-diff.html">
+        <span class="num">STYLE 03 · GITOPS DIFF</span>
+        <h2>Argo CD 期望态 vs 实态双栏台</h2>
+        <p>左栏 env.toml 期望态、右栏真实宿主文件 Diff，底部 Snapshot 历史轴。Sync 前所见即所写，彻底消除改坏配置的焦虑。</p>
+        <div class="tags"><span class="tag">Desired vs Live</span><span class="tag">OutOfSync Diff</span><span class="tag">Snapshot Scrubber</span></div>
+      </a>
+      <a class="card" href="./04-swiss-bento-control.html">
+        <span class="num">STYLE 04 · SWISS BENTO</span>
+        <h2>瑞士网格卡片仪表盘</h2>
+        <p>暖纸色高对比排版 + Bento 概览块 + 实体拨动开关卡片。适合不习惯密集表格、偏好直观空间分组与极低认知负担的用户。</p>
+        <div class="tags"><span class="tag">Bento Overview</span><span class="tag">Tactile Switches</span><span class="tag">Low Cognitive Load</span></div>
+      </a>
+      <a class="card" href="./05-mixed-initiative-inbox.html">
+        <span class="num">STYLE 05 · TRIAGE INBOX</span>
+        <h2>Mixed-Initiative 协同收件箱</h2>
+        <p>以人类“审批与接管”为核心：把 Agent 提案、临时租约 TTL、漂移熔断、缺失环境变量收敛为可键盘速审（J/K/A/R）的待办队列。</p>
+        <div class="tags"><span class="tag">Mixed-Initiative</span><span class="tag">Keyboard Accelerators</span><span class="tag">Inbox Zero</span></div>
+      </a>
+    </div>
+  </div>
+</body>
+</html>

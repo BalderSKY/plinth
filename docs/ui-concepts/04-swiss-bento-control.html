@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Style 04 — Swiss Editorial Bento Control · Plinth</title>
+<style>
+  :root {
+    --bg: #f3f0e9; --card: #fbfaf7; --ink: #141413; --muted: #5f5d57; --line: #d6d1c7;
+    --accent: #d94e28; --forest: #1e6b52; --ochre: #b87814;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Helvetica Neue", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; line-height: 1.45; padding: 22px 28px 48px; }
+  .mono { font-family: var(--mono); }
+  button { font: inherit; cursor: pointer; background: var(--card); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 999px; padding: 6px 14px; font-weight: 600; transition: .12s; }
+  button:hover { background: var(--ink); color: var(--card); }
+  .btn-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-accent:hover { background: #b93d1c; border-color: #b93d1c; color: #fff; }
+
+  .wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .masthead { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--ink); padding-bottom: 14px; gap: 16px; flex-wrap: wrap; }
+  .masthead h1 { font-size: 28px; letter-spacing: -.03em; line-height: 1.1; }
+  .masthead .sub { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }
+
+  /* Bento Overview Grid */
+  .bento { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1.2fr; gap: 14px; }
+  .tile { background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; justify-content: space-between; min-height: 126px; }
+  .tile.dark { background: var(--ink); color: #f6f4ef; border-color: var(--ink); }
+  .tile-k { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
+  .tile.dark .tile-k { color: #a8a49c; }
+  .big-num { font-size: 30px; font-weight: 800; letter-spacing: -.03em; margin: 4px 0; }
+  .host-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .h-tag { font-size: 11px; font-family: var(--mono); padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); display: flex; justify-content: space-between; }
+  .h-tag.ok { border-color: #9ecbb9; background: #e8f5ef; color: var(--forest); font-weight: 700; }
+
+  /* Capability Cards Grid */
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .filters { display: flex; gap: 8px; }
+  .f-btn { border-color: var(--line); font-size: 12px; padding: 5px 12px; }
+  .f-btn.active { background: var(--ink); border-color: var(--ink); color: var(--card); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .cap { background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; transition: .15s; }
+  .cap.on { border-color: var(--ink); }
+  .cap-top { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+  .cap h3 { font-size: 16px; font-weight: 700; }
+  .badge { font-size: 10px; font-family: var(--mono); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.lease { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .cap p { font-size: 13px; color: var(--muted); flex: 1; }
+  .cap-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 10px; border-top: 1px solid #e8e4dc; }
+  .tactile { width: 46px; height: 26px; border-radius: 999px; border: 1.5px solid var(--ink); background: #e5e0d5; position: relative; padding: 0; }
+  .tactile.on { background: var(--forest); border-color: var(--forest); }
+  .tactile::after { content:''; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%; background: var(--ink); transition: .15s; }
+  .tactile.on::after { left: 23px; background: #fff; }
+  .msg { font-size: 12px; color: var(--forest); font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="masthead">
+      <div>
+        <div class="sub">Style 04 · Swiss Editorial Bento Grid · Low-Cognitive-Load Cards</div>
+        <h1>PLINTH CONTROL SHEET</h1>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center">
+        <span class="msg" id="msg">✓ 自动快照已就绪</span>
+        <button onclick="setMsg('已一键回滚至 Snapshot #41')">回滚快照</button>
+        <button class="btn-accent" onclick="setMsg('已写入 env.toml 并同步至 4 个宿主')">Apply 写入</button>
+      </div>
+    </header>
+
+    <section class="bento">
+      <div class="tile dark">
+        <div class="tile-k">Context Budget</div>
+        <div class="big-num mono" id="tokNum">2,067t</div>
+        <div style="font-size:12px;color:#c9c4ba">上限 12,000t · 轻载安全区</div>
+      </div>
+      <div class="tile">
+        <div class="tile-k">Managed Harnesses</div>
+        <div class="host-grid">
+          <div class="h-tag ok"><span>CLAUDE</span><span>OK</span></div>
+          <div class="h-tag ok"><span>CODEX</span><span>OK</span></div>
+          <div class="h-tag ok"><span>AGY</span><span>OK</span></div>
+          <div class="h-tag ok"><span>OMP</span><span>OK</span></div>
+        </div>
+      </div>
+      <div class="tile">
+        <div class="tile-k">Active Profile</div>
+        <div class="big-num" style="font-size:22px" id="profLabel">精简日常研发</div>
+        <div style="display:flex;gap:6px">
+          <button class="f-btn" onclick="pickProf('精简日常研发')">日常</button>
+          <button class="f-btn" onclick="pickProf('前端视觉调试')">前端</button>
+        </div>
+      </div>
+      <div class="tile" style="border-color:var(--accent)">
+        <div class="tile-k" style="color:var(--accent)">Mixed-Initiative · 待你拍板</div>
+        <div style="font-size:13px;font-weight:600;margin:6px 0">Codex 请求启用 Playwright (+450t)</div>
+        <div style="display:flex;gap:8px">
+          <button class="btn-accent" style="padding:4px 12px;font-size:12px" onclick="approvePw()">批准</button>
+          <button style="padding:4px 12px;font-size:12px" onclick="setMsg('已拒绝提案')">拒绝</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="bar">
+      <div class="filters" id="filters">
+        <button class="f-btn active" data-f="all">全部卡片 (6)</button>
+        <button class="f-btn" data-f="mcp">MCP 服务</button>
+        <button class="f-btn" data-f="skill">Skill 工作流</button>
+        <button class="f-btn" data-f="on">仅看已启用</button>
+      </div>
+      <span style="font-size:12px;color:var(--muted)">空间分组卡片：不爱看密集表格的新手也能一眼辨认每个工具的用途与开关</span>
+    </div>
+
+    <section class="cards" id="cards"></section>
+  </div>
+
+<script>
+const CARDS = [
+  { id:'postgres_mcp', name:'postgres_mcp', kind:'mcp', tokens:380, desc:'Agent 临时租约（剩余 23m）· 用于检查数据库迁移表结构，到期自动回收。', on:true, lease:true },
+  { id:'codegraph', name:'CodeGraph', kind:'mcp', tokens:450, desc:'符号级调用图与影响面分析，帮助 AI 精准理解大型代码库。', on:true },
+  { id:'context7', name:'Context7', kind:'mcp', tokens:350, desc:'实时拉取框架与依赖库的最新官方文档，减少幻觉。', on:true },
+  { id:'searchcode', name:'SearchCode', kind:'mcp', tokens:350, desc:'跨仓库全文与符号检索，快速定位引用位置。', on:true },
+  { id:'playwright', name:'Playwright', kind:'mcp', tokens:450, desc:'无头浏览器自动化与截图回归检查，平时可关闭省预算。', on:false },
+  { id:'tdd', name:'test-driven-development', kind:'skill', tokens:17, desc:'先写失败测试再实现功能的工程纪律芯片。', on:true },
+];
+let filter = 'all';
+
+function setMsg(m) { document.getElementById('msg').textContent = '✓ ' + m; }
+function pickProf(name) { document.getElementById('profLabel').textContent = name; setMsg('已切换 Profile -> ' + name); }
+function approvePw() { CARDS.find(c=>c.id==='playwright').on = true; setMsg('已批准并启用 Playwright'); render(); }
+function toggle(id) {
+  const c = CARDS.find(x=>x.id===id); c.on = !c.on;
+  setMsg(`${c.name} 已${c.on?'开启':'关闭'}`);
+  render();
+}
+
+function render() {
+  const total = CARDS.filter(c=>c.on).reduce((s,c)=>s+c.tokens, 0);
+  document.getElementById('tokNum').textContent = total.toLocaleString() + 't';
+  const list = CARDS.filter(c => filter==='all' ? true : filter==='on' ? c.on : c.kind===filter);
+  document.getElementById('cards').innerHTML = list.map(c => `
+    <article class="cap ${c.on?'on':''}">
+      <div class="cap-top">
+        <h3>${c.name}</h3>
+        <div style="display:flex;gap:5px">
+          ${c.lease?'<span class="badge lease">LEASE 23m</span>':''}
+          <span class="badge">${c.kind.toUpperCase()}</span>
+        </div>
+      </div>
+      <p>${c.desc}</p>
+      <div class="cap-foot">
+        <span class="mono" style="font-size:12px;color:var(--muted)">${c.tokens} tokens</span>
+        <button class="tactile ${c.on?'on':''}" onclick="toggle('${c.id}')" aria-label="toggle ${c.name}"></button>
+      </div>
+    </article>`).join('');
+}
+
+document.querySelectorAll('#filters button').forEach(b => b.onclick = () => {
+  filter = b.dataset.f;
+  document.querySelectorAll('#filters button').forEach(x => x.classList.toggle('active', x===b));
+  render();
+});
+render();
+</script>
+</body>
+</html>
