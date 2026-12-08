@@ -50,9 +50,9 @@ v1-crate-audit.md[SG4M]: F:v1.0重构前Rust工作区依赖与跨crate泄漏审�
 index.html[SU2T]: F:Plinth UI概念原型画廊导航页，以卡片网格索引并链接5套离线单文件前端风格原型 | R:code:docs/intent.md | A:- | S:相对路径直链同目录01至05原型HTML，无构建步骤
 
 ===/<repository>/web/===
-bun.lock[FV4M]: F:Bun v2前端依赖锁文件，精确锁定substrate-web的React 19、Vite 6及全部传递依赖版本与SHA-512完整性哈希 | R:code:web/package.json,code:.github/workflows/ci.yml | A:- | S:CI使用bun install --frozen-lockfile校验，增删依赖须同步更新
+bun.lock[FV4M]: F:Bun v2前端依赖锁文件，精确锁定plinth-web的React 19、Vite 6、TypeScript 7及全部传递依赖版本与SHA-512完整性哈希 | R:code:web/package.json,code:.github/workflows/ci.yml | A:- | S:CI使用bun install --frozen-lockfile校验，增删依赖须同步更新
 index.html[EU4T]: F:Plinth嵌入式Web控制台Vite HTML入口页，声明默认braun-alabaster浅色主题属性并挂载#root与/src/main.tsx模块 | R:code:web/src/main.tsx,code:web/vite.config.js | A:- | S:html根元素预置data-theme与data-polarity供首屏浅色主题初始化
-package.json[FV6T]: F:plinth-web前端包清单（ESM），声明React 19与Vite 6依赖及构建、类型检查、内联处理器守卫、单测与CDP端到端脚本 | R:code:web/bun.lock,code:web/scripts/check-inline-handlers.ts,code:web/scripts/e2e-cdp.ts,code:.github/workflows/ci.yml | A:build,typecheck,test,check:handlers,test:e2e,check | S:check聚合脚本串联typecheck、check:handlers与bun test，作为前端合并门禁
+package.json[FV6T]: F:plinth-web前端包清单（ESM），声明React 19、Vite 6与TypeScript开发依赖及构建、类型检查、内联处理器守卫、单测与CDP端到端脚本 | R:code:web/bun.lock,code:web/scripts/check-inline-handlers.ts,code:web/scripts/e2e-cdp.ts,code:.github/workflows/ci.yml | A:build,typecheck,test,check:handlers,test:e2e,check | S:check聚合脚本串联typecheck、check:handlers与bun test，作为前端合并门禁；显式声明typescript供干净CI环境运行tsc
 tsconfig.json[FV5T]: F:前端TypeScript严格编译配置，启用strict、noEmit、ES2022与react-jsx仅覆盖src目录 | R:code:web/package.json,code:web/vite.config.js | A:- | S:noEmit=true下tsc仅做类型门禁不产JS，打包全由Vite执行
 vite.config.js[FV5T]: F:Vite构建与开发代理配置，产物输出至web/dist并在开发模式将/api与/ws代理到本地127.0.0.1:4242守护进程 | R:code:web/package.json,code:crates/substrate-server/src/lib.rs | A:- | S:emptyOutDir=true每次构建清空dist供Rust rust-embed嵌入，代理端口固定对齐默认4242
 
